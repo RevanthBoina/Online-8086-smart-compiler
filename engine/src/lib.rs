@@ -1,4 +1,16 @@
-//! Foundation for the browser-based 8086 engine. Execution is not implemented yet.
+//! Browser-capable 8086 engine.
+//!
+//! This phase implements the lexer, parser, symbol table and two-pass
+//! assembler. CPU execution is not implemented yet.
+
+pub mod assembler;
+pub mod diagnostics;
+pub mod instruction;
+pub mod lexer;
+pub mod parser;
+pub mod symbols;
+
+pub use assembler::{assemble, AssemblyResult, ORIGIN};
 
 /// Version of the small, stable WebAssembly boundary.
 pub const ABI_VERSION: u32 = 1;
