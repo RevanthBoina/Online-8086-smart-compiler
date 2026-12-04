@@ -125,6 +125,14 @@ impl Memory {
         self.bytes[(address & ADDRESS_MASK) as usize] = value;
     }
 
+    /// Undo an instruction's writes without creating new change records.
+    pub(crate) fn restore_changes(&mut self, changes: &[MemoryChange]) {
+        for change in changes.iter().rev() {
+            self.write_raw(change.address, change.before);
+        }
+        self.changes.clear();
+    }
+
     pub fn clear_changes(&mut self) {
         self.changes.clear();
     }

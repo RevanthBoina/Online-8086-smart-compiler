@@ -59,3 +59,20 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
 .current-instruction-line { background:var(--panel-2); }
 @media(max-width:760px) { .app { padding:0 10px 10px; } .app-header { flex-wrap:wrap; } .header-meta { flex-wrap:wrap; } .layout { display:block; } .editor-panel { height:calc(100vh - 160px); } .inspector { position:fixed; z-index:10; inset:0 0 0 auto; width:min(100%,480px); max-height:none; } .editor-tools { gap:4px; } .run-state { width:100%; margin:0; } }
+
+/* Fixed debugger columns; the entire dump scrolls on narrow screens. */
+.speed-control { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:12px; white-space:nowrap; }
+.speed-control input { width:110px; padding:0; accent-color:var(--accent); }
+.memory-dump { max-height:360px; overflow:auto; }
+.memory-row { display:grid; grid-template-columns:6ch 54ch 16ch; column-gap:2ch; min-width:max-content; width:max-content; line-height:1.8; }
+.memory-row.head { position:sticky; top:0; z-index:1; background:var(--panel-2); color:var(--muted); border-bottom:1px solid var(--line); }
+.mem-bytes { display:grid; grid-template-columns:repeat(16, 2ch); column-gap:1ch; }
+.mem-byte { text-align:center; }
+.mem-byte.zero { color:var(--muted); opacity:.65; }
+.mem-byte.changed { background:var(--interactive); color:#fff; opacity:1; }
+.mem-ascii { width:16ch; white-space:pre; }
+.history-instruction:disabled { color:var(--muted); cursor:not-allowed; }
+
+.compatibility-error { color:var(--danger); font-size:12px; align-self:center; }
+
+.mem-byte:nth-child(4n):not(:last-child) { border-right:1px solid var(--line); }

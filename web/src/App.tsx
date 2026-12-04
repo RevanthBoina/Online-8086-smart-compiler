@@ -143,6 +143,7 @@ export default function App() {
       ) : null}
 
       <div className="workspace-actions" aria-live="polite"><button className="btn" onClick={() => setPanel(panel ? null : 'CPU')} aria-expanded={panel !== null}> {panel ? 'Close Inspector' : 'Inspector'}</button>
+        {compiler.error && <span className="compatibility-error" role="alert">{compiler.error}</span>}
         {(compiler.diagnostics.some(d => d.severity === 'error') || compiler.runtimeFault || compiler.error) && <button className="btn error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}</div>
       <main className="layout">
         <section className="column editor-column">
@@ -210,7 +211,7 @@ export default function App() {
             {panel === 'CPU' && <RegisterPanel registers={registers} changed={changedRegisters} ip={compiler.session?.ip ?? 0} ipChanged={ipChanged} />}
             {panel === 'Flags' && <FlagsPanel flags={compiler.session?.flags ?? null} changed={changedFlags} />}
             {panel === 'Memory' && <MemoryPanel memory={compiler.memory} memoryAddress={compiler.memoryAddress} changed={compiler.changedAddresses} onNavigate={compiler.goToMemory} onPage={compiler.pageMemory} hasSession={Boolean(compiler.session)} />}
-            {panel === 'History' && <HistoryPanel history={compiler.history} limit={compiler.historyLimit} dropped={compiler.session?.droppedHistory ?? 0} onLimit={compiler.setHistoryLimit} onSelect={jumpTo} status={compiler.session?.status ?? 'no program'} />}
+            {panel === 'History' && <HistoryPanel history={compiler.history} limit={compiler.historyLimit} dropped={compiler.session?.droppedHistory ?? 0} onLimit={compiler.setHistoryLimit} onSelect={jumpTo} status={compiler.session?.status ?? 'no program'} revision={compiler.session?.revision ?? 0} dirty={compiler.dirty} />}
             {panel === 'Output' && <div className="panel"><div className="panel-heading">Output</div><pre className="panel-body output">{compiler.session?.output || 'No output yet.'}</pre></div>}
             {panel === 'Diagnostics' && <DiagnosticsPanel report={compiler.report} fault={compiler.runtimeFault} busy={compiler.busy} error={compiler.error} onSelect={jumpTo} />}
           </div>

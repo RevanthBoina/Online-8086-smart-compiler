@@ -1,12 +1,12 @@
 /**
- * Host side of the Rust engine's WebAssembly boundary (ABI v2).
+ * Host side of the Rust engine's WebAssembly boundary (ABI v3).
  *
  * Every value shown in the UI comes from these calls. Nothing is computed or
  * remembered here beyond calling the module: the client only frames requests
  * and decodes the JSON payloads documented in `engine/src/wasm.rs`.
  */
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 export type ExecutionStatus =
   | 'ready'
@@ -97,6 +97,7 @@ export type RuntimeFault = {
 export type MemoryChange = { address: number; before: number; after: number };
 
 export type StepRecord = {
+  revision: number;
   address: number;
   ipBefore: number;
   ipAfter: number;
@@ -116,6 +117,7 @@ export type StepRecord = {
 
 export type SessionState = {
   status: ExecutionStatus;
+  revision: number;
   ip: number;
   stepCount: number;
   resumable: boolean;
@@ -151,6 +153,8 @@ type EngineExports = {
   engine_assemble: (pointer: number, length: number) => number;
   engine_session_state: () => number;
   engine_step: () => number;
+  engine_step_back: () => number;
+  engine_apply_source: (pointer: number, length: number) => number;
   engine_run: (steps: number) => number;
   engine_continue: () => number;
   engine_reset: () => number;
@@ -206,7 +210,7 @@ export class Engine {
     }
     for (const name of [
       'engine_alloc', 'engine_dealloc', 'engine_assemble', 'engine_session_state',
-      'engine_step', 'engine_run', 'engine_continue', 'engine_reset',
+      'engine_step', 'engine_step_back', 'engine_apply_source', 'engine_run', 'engine_continue', 'engine_reset',
       'engine_history', 'engine_read_memory', 'engine_set_history_limit', 'memory',
     ] as const) {
       if (!(name in wasm)) throw new EngineError('corrupt', `The WebAssembly module is missing ${name}.`);
@@ -249,6 +253,25 @@ export class Engine {
     } finally {
       this.exports.engine_dealloc(pointer, bytes.length || 1);
     }
+  }
+
+  applySource(source: string): { applied: boolean; report: AssemblyReport; compatibilityError: string | null } {
+    const bytes = encoder.encode(source || '\n');
+    const pointer = this.exports.engine_alloc(bytes.length);
+    if (!pointer) throw new EngineError('runtime', 'The engine could not allocate source memory.');
+    try {
+      new Uint8Array(this.exports.memory.buffer, pointer, bytes.length).set(bytes);
+      const payload = this.take(this.exports.engine_apply_source(pointer, bytes.length)) as Record<string, unknown>;
+      if (payload && payload.kind === 'invalid-call') throw new EngineError('runtime', String(payload.message));
+      if (!payload || typeof payload.applied !== 'boolean' || !payload.report || typeof payload.report !== 'object') {
+        throw new EngineError('corrupt', 'The engine returned an unexpected checkpoint response.');
+      }
+      return payload as { applied: boolean; report: AssemblyReport; compatibilityError: string | null };
+    } finally { this.exports.engine_dealloc(pointer, bytes.length); }
+  }
+
+  stepBack(): SessionState {
+    return this.take(this.exports.engine_step_back()) as SessionState;
   }
 
   sessionState(): SessionState {

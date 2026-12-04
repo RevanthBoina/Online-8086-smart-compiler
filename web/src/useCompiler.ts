@@ -24,7 +24,7 @@ export type EngineConnection =
   | { kind: 'ready'; engine: Engine }
   | { kind: 'error'; reason: string; message: string };
 
-export const RUN_BURST = 40;
+export const SPEEDS = [1, 5, 10, 25, 50, 100, 250, 500, 1000] as const;
 export const MEMORY_WINDOW = 128;
 
 export type Compiler = ReturnType<typeof useCompiler>;
@@ -44,6 +44,11 @@ export function useCompiler() {
   const [source, setSource] = useState(
     () => sourceFromLocation(typeof window === 'undefined' ? '' : window.location.search) ?? DEFAULT_SOURCE,
   );
+  const [assembledSource, setAssembledSource] = useState<string | null>(null);
+  const [speed, setSpeedState] = useState<number>(25);
+  const speedRef = useRef(25);
+  const dirtyRef = useRef(false);
+  const setSpeed = useCallback((value: number) => { speedRef.current = value; setSpeedState(value); }, []);
   const [fileName] = useState('main.asm');
   const [report, setReport] = useState<AssemblyReport | null>(null);
   const [session, setSession] = useState<SessionState | null>(null);
@@ -90,6 +95,7 @@ export function useCompiler() {
     };
   }, []);
 
+  const dirty = Boolean(session) && source !== assembledSource;
   const engine = connection.kind === 'ready' ? connection.engine : null;
 
   const refreshMemory = useCallback(
@@ -126,7 +132,7 @@ export function useCompiler() {
   const applySession = useCallback(
     (next: SessionState) => {
       setSession(next);
-      setHighlightAddress(next.lastStep ? next.lastStep.line : null);
+      setHighlightAddress(next.lastStep && !dirtyRef.current && next.lastStep.revision === next.revision ? next.lastStep.line : null);
       refreshMemory(memoryAddress, next.lastStep?.memoryChanges ?? []);
       syncHistory(next.historyLength);
     },
@@ -162,15 +168,12 @@ export function useCompiler() {
         active.setHistoryLimit(historyLimit);
         const state = active.sessionState();
         setSession(state);
+        setAssembledSource(source);
+        dirtyRef.current = false;
         setHighlightAddress(null);
         setChangedAddresses([]);
         setHistory([]);
         refreshMemory(memoryAddress);
-      } else {
-        setSession(null);
-        setHighlightAddress(null);
-        setChangedAddresses([]);
-        setHistory([]);
       }
     } catch (failure) {
       const described = describeError(failure);
@@ -183,7 +186,7 @@ export function useCompiler() {
 
   const step = useCallback(() => {
     const active = engineRef.current;
-    if (!active || !session?.resumable) return;
+    if (!active || !session?.resumable || dirty) return;
     setBusy(true);
     setError(null);
     try {
@@ -193,30 +196,72 @@ export function useCompiler() {
     } finally {
       setBusy(false);
     }
-  }, [applySession, session?.resumable]);
+  }, [applySession, dirty, session?.resumable]);
 
-  const run = useCallback(() => {
-    const active = engineRef.current;
-    if (!active || !session?.resumable || running) return;
+  const startBatches = useCallback((active: Engine) => {
     const token = ++generation.current;
     setRunning(true);
     setError(null);
-    const batch = () => {
+    const schedule = () => {
+      const rate = speedRef.current;
+      const count = Math.max(1, Math.floor(rate / 10));
+      timerRef.current = setTimeout(() => batch(count), count * 1000 / rate);
+    };
+    const batch = (count: number) => {
       if (token !== generation.current || engineRef.current !== active) return;
       try {
-        const next = active.run(RUN_BURST);
+        const next = active.run(count);
         applySession(next);
-        if (next.resumable) timerRef.current = setTimeout(batch, 0);
+        if (next.resumable) schedule();
         else { timerRef.current = null; setRunning(false); }
       } catch (failure) {
         setError(describeError(failure).message);
         setRunning(false);
       }
     };
-    timerRef.current = setTimeout(batch, 0);
-  }, [applySession, running, session?.resumable]);
+    schedule();
+  }, [applySession]);
+  const run = useCallback(() => {
+    const active = engineRef.current;
+    if (!active || !session?.resumable || running || dirty) return;
+    startBatches(active);
+  }, [dirty, running, session?.resumable, startBatches]);
   const continueRunning = run;
   const pause = cancelRun;
+
+  const stepBack = useCallback(() => {
+    cancelRun();
+    const active = engineRef.current;
+    if (!active || !session?.historyLength) return;
+    try {
+      const changes = history.at(-1)?.memoryChanges ?? [];
+      const next = active.stepBack();
+      applySession(next);
+      refreshMemory(memoryAddress, changes);
+      setChangedAddresses(changes.map(change => change.address));
+      setError(null);
+    } catch (failure) { setError(describeError(failure).message); }
+  }, [applySession, cancelRun, history, memoryAddress, refreshMemory, session?.historyLength]);
+
+  const applyChanges = useCallback(() => {
+    cancelRun();
+    const active = engineRef.current;
+    if (!active || !session || !dirty) return;
+    setError(null);
+    try {
+      const result = active.applySource(source);
+      setReport(result.report);
+      if (!result.applied) {
+        if (result.compatibilityError) setError(result.compatibilityError);
+        return;
+      }
+      setAssembledSource(source);
+      dirtyRef.current = false;
+      setHighlightAddress(null);
+      applySession(active.sessionState());
+      startBatches(active);
+    } catch (failure) { setError(describeError(failure).message); }
+  }, [applySession, cancelRun, dirty, session, source, startBatches]);
 
   const reset = useCallback(() => {
     cancelRun();
@@ -239,28 +284,16 @@ export function useCompiler() {
   const loadSource = useCallback((next: string) => {
     cancelRun();
     setSource(next);
+    dirtyRef.current = assembledSource !== null && next !== assembledSource;
     setReport(null);
-    setSession(null);
-    setHistory([]);
     setError(null);
     setHighlightAddress(null);
-    setChangedAddresses([]);
-    const active = engineRef.current;
-    if (active) {
-      try {
-        active.clearSession();
-      } catch {
-        // Clearing a session that does not exist is not an error worth showing.
-      }
-    }
-    setMemory(initialMemoryWindow());
-    setMemoryAddress(0);
-  }, [cancelRun]);
+  }, [assembledSource, cancelRun]);
 
   const goToMemory = useCallback(
     (address: number) => {
       const clamped = Math.max(0, Math.min(address, 0x0f_ffff));
-      const aligned = Math.max(0, Math.min(clamped - (clamped % 16), 0x0f_fff0));
+      const aligned = Math.max(0, Math.min(clamped - (clamped % 16), 0x10_0000 - MEMORY_WINDOW));
       setMemoryAddress(aligned);
       setChangedAddresses(previous => previous);
       refreshMemory(aligned);
@@ -278,7 +311,7 @@ export function useCompiler() {
   const diagnostics: Diagnostic[] = report?.diagnostics ?? [];
   const runtimeFault = session?.fault ?? null;
   const canAssemble = Boolean(engine) && !busy;
-  const canStep = Boolean(session?.resumable) && !busy && !running;
+  const canStep = Boolean(session?.resumable) && !busy && !running && !dirty;
   const canRun = canStep;
   const canContinue = canStep;
   const canReset = Boolean(session) && !busy;
@@ -287,6 +320,9 @@ export function useCompiler() {
     connection,
     engine,
     source,
+    dirty, speed, setSpeed, stepBack, applyChanges,
+    canStepBack: Boolean(session?.historyLength) && !busy && !running,
+    canApply: Boolean(session) && dirty && !busy && !running,
     setSource: loadSource,
     fileName,
     report,

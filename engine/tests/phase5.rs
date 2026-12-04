@@ -120,3 +120,115 @@ fn dos_character_output_and_unimplemented_function_fault() {
     assert_eq!(s.run(10), ExecutionStatus::Faulted);
     assert_eq!(s.fault().unwrap().kind(), "unsupported-dos-function");
 }
+
+#[test]
+fn rewind_restores_memory_flags_registers_and_terminal_state() {
+    let mut s = session("MOV AX, 0FFFFh\nADD AX, 1\nMOV WORD PTR [40h], 1234h\nHLT");
+    assert_eq!(s.run(10), ExecutionStatus::Halted);
+    assert!(s.step_back());
+    assert_eq!(s.status(), ExecutionStatus::Paused);
+    assert!(s.step_back());
+    assert_eq!(s.memory().read_word(0, 0x40), 0);
+    assert!(s.step_back());
+    assert_eq!(s.registers().ax, 0xffff);
+    assert!(!s.flags().carry);
+    assert_eq!(s.step_count(), 1);
+    assert_eq!(s.run(10), ExecutionStatus::Halted);
+}
+
+#[test]
+fn rewind_output_termination_and_faults() {
+    let mut s = session("MOV DL, 41h\nMOV AH, 02h\nINT 21h\nMOV AX, 4C07h\nINT 21h");
+    assert_eq!(s.run(10), ExecutionStatus::Terminated);
+    assert!(s.step_back());
+    assert_eq!(s.cpu().exit_code, None);
+    assert_eq!(s.cpu().output, "A");
+    assert!(s.step_back());
+    assert!(s.step_back());
+    assert_eq!(s.cpu().output, "");
+    assert_eq!(s.status(), ExecutionStatus::Paused);
+    let mut s = session("MOV AX, 1\nDIV BL");
+    assert_eq!(s.run(10), ExecutionStatus::Faulted);
+    assert!(s.step_back());
+    assert_eq!(s.status(), ExecutionStatus::Paused);
+    assert!(s.fault().is_none());
+    assert_eq!(s.registers().ax, 0);
+}
+
+#[test]
+fn apply_source_preserves_checkpoint_and_rejects_incompatible_changes() {
+    let initial = assemble("MOV AX, 8\nMOV CX, 2\nDIV BL\nHLT\nvalue: DB 7");
+    let data_address = initial
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "value")
+        .unwrap()
+        .address;
+    let mut s = ExecutionSession::with_symbols(initial.program.unwrap(), initial.symbols);
+    assert_eq!(s.run(10), ExecutionStatus::Faulted);
+    let ip = s.ip();
+    let changed = assemble("MOV AX, 8\nMOV CX, 2\nDIV CL\nHLT\nvalue: DB 7");
+    s.apply_program(changed.program.unwrap(), changed.symbols)
+        .unwrap();
+    assert_eq!(s.ip(), ip);
+    assert_eq!(s.registers().ax, 8);
+    assert_eq!(s.memory().read_byte(0, data_address), 7); // data location follows code
+    assert!(s.fault().is_none());
+    assert_eq!(s.run(10), ExecutionStatus::Halted);
+    assert_eq!(s.registers().ax, 4);
+    assert_eq!(s.history().last().unwrap().source_revision, 1);
+    assert!(s.step_back());
+    let incompatible = assemble("MOV AX, 8\nMOV CX, 2\nDIV CL\nHLT\nvalue: DB 8");
+    let before = (s.ip(), s.registers().ax, s.step_count());
+    assert!(s
+        .apply_program(incompatible.program.unwrap(), incompatible.symbols)
+        .is_err());
+    assert_eq!((s.ip(), s.registers().ax, s.step_count()), before);
+}
+
+#[test]
+fn rewind_is_bounded_by_retained_history() {
+    let assembled = assemble("NOP\nNOP\nNOP\nHLT");
+    let mut s = ExecutionSession::with_history_limit(assembled.program.unwrap(), 2);
+    s.run(4);
+    assert_eq!(s.dropped_history(), 2);
+    assert!(s.step_back());
+    assert!(s.step_back());
+    assert!(!s.step_back());
+    assert_eq!(s.step_count(), 2);
+}
+
+#[test]
+fn rewind_then_edit_future_instruction_preserves_live_memory() {
+    let first = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 1\nHLT");
+    let mut s = ExecutionSession::with_symbols(first.program.unwrap(), first.symbols);
+    s.run(3);
+    assert_eq!(s.registers().ax, 2);
+    assert!(s.step_back());
+    assert_eq!(s.memory().read_word(0, 0x20), 1);
+    let edited = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 2\nHLT");
+    s.apply_program(edited.program.unwrap(), edited.symbols)
+        .unwrap();
+    assert_eq!(s.step_count(), 2);
+    assert_eq!(s.memory().read_word(0, 0x20), 1);
+    assert_eq!(s.run(10), ExecutionStatus::Halted);
+    assert_eq!(s.registers().ax, 3);
+    assert_eq!(s.history()[0].source_revision, 0);
+    assert_eq!(s.history().last().unwrap().source_revision, 1);
+}
+
+#[test]
+fn rewind_from_hard_limit_is_resumable() {
+    let mut s = session("again: JMP again");
+    assert_eq!(
+        s.run(assembly_engine::HARD_STEP_LIMIT),
+        ExecutionStatus::StepLimitReached
+    );
+    assert!(s.step_back());
+    assert_eq!(s.status(), ExecutionStatus::Paused);
+    assert_eq!(
+        s.step_count(),
+        u64::from(assembly_engine::HARD_STEP_LIMIT) - 1
+    );
+    assert!(s.step().is_ok());
+}

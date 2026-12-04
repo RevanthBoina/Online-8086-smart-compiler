@@ -1,4 +1,5 @@
 import type { Compiler } from '../useCompiler';
+import { SPEEDS } from '../useCompiler';
 
 type Props = { compiler: Compiler };
 export function Controls({ compiler: c }: Props) {
@@ -7,7 +8,10 @@ export function Controls({ compiler: c }: Props) {
     <button className="btn primary" data-testid="control-assemble" onClick={c.assemble} disabled={!c.canAssemble}>Assemble</button>
     <button className="btn" data-testid="control-run" onClick={c.running ? c.pause : c.run} disabled={!c.running && !c.canRun}>{label}</button>
     <button className="btn" data-testid="control-step" onClick={c.step} disabled={!c.canStep}>Step</button>
+    <button className="btn" data-testid="control-back" onClick={c.stepBack} disabled={!c.canStepBack}>Step Back</button>
     <button className="btn" data-testid="control-reset" onClick={c.reset} disabled={!c.canReset}>Reset</button>
-    <div className="run-state" role="status">{c.running ? 'running' : c.session?.status ?? 'no program'}{c.session?.terminated ? ` (exit ${c.session.exitCode})` : ''} · {c.session?.stepCount ?? 0} steps</div>
+    {c.dirty && <button className="btn primary" data-testid="control-apply" onClick={c.applyChanges} disabled={!c.canApply}>Apply Changes &amp; Continue</button>}
+    <label className="speed-control">Speed <input type="range" aria-label="Execution speed" aria-valuetext={`${c.speed} instructions per second`} min="0" max={SPEEDS.length - 1} step="1" value={SPEEDS.indexOf(c.speed as typeof SPEEDS[number])} onChange={event => c.setSpeed(SPEEDS[Number(event.target.value)])} /> <span>{c.speed.toLocaleString()} instr/s</span></label>
+    <div className="run-state" role="status">{c.dirty ? 'Unapplied changes · ' : ''}{c.running ? 'running' : c.session?.status ?? 'no program'}{c.session?.terminated ? ` (exit ${c.session.exitCode})` : ''} · {c.session?.stepCount ?? 0} steps</div>
   </div>;
 }

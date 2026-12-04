@@ -54,7 +54,7 @@ describe('8086 Smart Compiler workspace', () => {
     expect(screen.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeInTheDocument();
     expect(screen.getAllByText('main.asm').length).toBeGreaterThan(0);
     expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/);
-    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/ABI v2/);
+    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/ABI v3/);
     expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('MOV AX, 5');
   });
 
@@ -166,8 +166,8 @@ describe('8086 Smart Compiler workspace', () => {
     expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
     fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'HLT' } });
     expect(screen.getByTestId('control-run')).toBeDisabled();
-    expect(screen.getByTestId('control-reset')).toBeDisabled();
-    expect(screen.getByText(/no program/)).toBeInTheDocument();
+    expect(screen.getByTestId('control-reset')).toBeEnabled();
+    expect(screen.getByText(/Unapplied changes/)).toBeInTheDocument();
   });
 
   it('reset restores the initial machine state', async () => {
@@ -258,6 +258,41 @@ describe('8086 Smart Compiler workspace', () => {
     expect(screen.getByText('Hello from 8086!')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('control-reset'));
     expect(screen.queryByText('Hello from 8086!')).not.toBeInTheDocument();
+  });
+
+  it('rewinds, edits a faulting instruction and continues without restarting', async () => {
+    await renderCompiler();
+    const editor = screen.getByLabelText('assembly source');
+    const source = 'MOV AX, 8\nMOV CX, 2\nDIV BL\nHLT';
+    fireEvent.change(editor, { target: { value: source } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    openPanel('CPU');
+    fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.click(screen.getByTestId('control-step'));
+    expect(screen.getByText(/faulted/)).toBeInTheDocument();
+    expect(register('AX')).toBe('0008');
+    fireEvent.change(editor, { target: { value: source.replace('DIV BL', 'DIV CL') } });
+    expect(register('AX')).toBe('0008');
+    expect(screen.getByTestId('control-run')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('control-apply'));
+    await waitFor(() => expect(register('AX')).toBe('0004'));
+    await waitFor(() => expect(screen.getByText(/halted/)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('control-back'));
+    expect(screen.getByText(/paused/)).toBeInTheDocument();
+    expect(register('AX')).toBe('0004');
+  });
+
+  it('adjusts execution speed while running', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'again: JMP again' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    fireEvent.click(screen.getByTestId('control-run'));
+    const slider = screen.getByLabelText('Execution speed');
+    fireEvent.change(slider, { target: { value: '8' } });
+    expect(slider).toHaveAttribute('aria-valuetext', '1000 instructions per second');
+    expect(screen.getByText('1,000 instr/s')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('control-run'));
   });
 
   it('loads a different example program', async () => {
