@@ -216,3 +216,19 @@ fn rewind_then_edit_future_instruction_preserves_live_memory() {
     assert_eq!(s.history()[0].source_revision, 0);
     assert_eq!(s.history().last().unwrap().source_revision, 1);
 }
+
+#[test]
+fn rewind_from_hard_limit_is_resumable() {
+    let mut s = session("again: JMP again");
+    assert_eq!(
+        s.run(assembly_engine::HARD_STEP_LIMIT),
+        ExecutionStatus::StepLimitReached
+    );
+    assert!(s.step_back());
+    assert_eq!(s.status(), ExecutionStatus::Paused);
+    assert_eq!(
+        s.step_count(),
+        u64::from(assembly_engine::HARD_STEP_LIMIT) - 1
+    );
+    assert!(s.step().is_ok());
+}
