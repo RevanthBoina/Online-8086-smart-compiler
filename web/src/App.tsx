@@ -47,6 +47,17 @@ export default function App() {
   const monacoRef = useRef<typeof Monaco | null>(null);
   const decorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
 
+  const setupThemes = (monaco: typeof Monaco) => {
+    monaco.editor.defineTheme('asm-dark', {
+      base: 'vs-dark', inherit: true, rules: [],
+      colors: { 'editor.background': '#111827', 'editor.foreground': '#F5F7FA', 'editorLineNumber.foreground': '#A8B3C7', 'editor.selectionBackground': '#263F69', 'editor.lineHighlightBackground': '#161D2B' },
+    });
+    monaco.editor.defineTheme('asm-light', {
+      base: 'vs', inherit: true, rules: [],
+      colors: { 'editor.background': '#FFFFFF', 'editor.foreground': '#111827', 'editorLineNumber.foreground': '#475569', 'editor.selectionBackground': '#D8E7FC', 'editor.lineHighlightBackground': '#F1F5F9' },
+    });
+  };
+
   const setupEditor: OnMount = (editor, monaco) => {
     editorRef.current = editor;
     monacoRef.current = monaco;
@@ -162,7 +173,8 @@ export default function App() {
               <Editor
                 value={compiler.source}
                 language={LANGUAGE_ID}
-                theme={theme === 'dark' ? 'vs-dark' : 'vs'}
+                theme={theme === 'dark' ? 'asm-dark' : 'asm-light'}
+                beforeMount={setupThemes}
                 onChange={value => compiler.setSource(value ?? '')}
                 onMount={setupEditor}
                 options={{

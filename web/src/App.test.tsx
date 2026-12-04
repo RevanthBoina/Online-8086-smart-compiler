@@ -157,6 +157,19 @@ describe('8086 Smart Compiler workspace', () => {
     await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent('ready · 0 steps'));
   });
 
+  it('cancels scheduled execution when the source changes', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'again: JMP again' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'HLT' } });
+    expect(screen.getByTestId('control-run')).toBeDisabled();
+    expect(screen.getByTestId('control-reset')).toBeDisabled();
+    expect(screen.getByText(/no program/)).toBeInTheDocument();
+  });
+
   it('reset restores the initial machine state', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
