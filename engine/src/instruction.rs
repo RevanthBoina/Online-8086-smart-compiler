@@ -174,16 +174,29 @@ pub enum Mnemonic {
     Sar,
     Rol,
     Ror,
+    Rcl,
+    Rcr,
     Jmp,
     Je,
     Jne,
+    Ja,
+    Jbe,
     Jc,
     Jnc,
+    Jg,
+    Jge,
+    Jl,
+    Jle,
+    Jp,
+    Jnp,
     Jo,
     Jno,
     Js,
     Jns,
+    Jcxz,
     Loop,
+    Loope,
+    Loopne,
     Push,
     Pop,
     Call,
@@ -214,21 +227,34 @@ impl Mnemonic {
             "OR" => Self::Or,
             "XOR" => Self::Xor,
             "NOT" => Self::Not,
-            "SHL" => Self::Shl,
+            "SHL" | "SAL" => Self::Shl,
             "SHR" => Self::Shr,
             "SAR" => Self::Sar,
             "ROL" => Self::Rol,
             "ROR" => Self::Ror,
+            "RCL" => Self::Rcl,
+            "RCR" => Self::Rcr,
             "JMP" => Self::Jmp,
             "JE" | "JZ" => Self::Je,
             "JNE" | "JNZ" => Self::Jne,
-            "JC" => Self::Jc,
-            "JNC" => Self::Jnc,
+            "JA" | "JNBE" => Self::Ja,
+            "JBE" | "JNA" => Self::Jbe,
+            "JB" | "JNAE" | "JC" => Self::Jc,
+            "JAE" | "JNB" | "JNC" => Self::Jnc,
+            "JG" | "JNLE" => Self::Jg,
+            "JGE" | "JNL" => Self::Jge,
+            "JL" | "JNGE" => Self::Jl,
+            "JLE" | "JNG" => Self::Jle,
+            "JP" | "JPE" => Self::Jp,
+            "JNP" | "JPO" => Self::Jnp,
             "JO" => Self::Jo,
             "JNO" => Self::Jno,
             "JS" => Self::Js,
             "JNS" => Self::Jns,
+            "JCXZ" => Self::Jcxz,
             "LOOP" => Self::Loop,
+            "LOOPE" | "LOOPZ" => Self::Loope,
+            "LOOPNE" | "LOOPNZ" => Self::Loopne,
             "PUSH" => Self::Push,
             "POP" => Self::Pop,
             "CALL" => Self::Call,
@@ -264,16 +290,29 @@ impl Mnemonic {
             Self::Sar => "SAR",
             Self::Rol => "ROL",
             Self::Ror => "ROR",
+            Self::Rcl => "RCL",
+            Self::Rcr => "RCR",
             Self::Jmp => "JMP",
             Self::Je => "JE",
             Self::Jne => "JNE",
+            Self::Ja => "JA",
+            Self::Jbe => "JBE",
             Self::Jc => "JC",
             Self::Jnc => "JNC",
+            Self::Jg => "JG",
+            Self::Jge => "JGE",
+            Self::Jl => "JL",
+            Self::Jle => "JLE",
+            Self::Jp => "JP",
+            Self::Jnp => "JNP",
             Self::Jo => "JO",
             Self::Jno => "JNO",
             Self::Js => "JS",
             Self::Jns => "JNS",
+            Self::Jcxz => "JCXZ",
             Self::Loop => "LOOP",
+            Self::Loope => "LOOPE",
+            Self::Loopne => "LOOPNE",
             Self::Push => "PUSH",
             Self::Pop => "POP",
             Self::Call => "CALL",
@@ -289,8 +328,16 @@ impl Mnemonic {
             self,
             Self::Je
                 | Self::Jne
+                | Self::Ja
+                | Self::Jbe
                 | Self::Jc
                 | Self::Jnc
+                | Self::Jg
+                | Self::Jge
+                | Self::Jl
+                | Self::Jle
+                | Self::Jp
+                | Self::Jnp
                 | Self::Jo
                 | Self::Jno
                 | Self::Js
@@ -299,7 +346,8 @@ impl Mnemonic {
     }
 
     pub const fn is_short_jump(self) -> bool {
-        self.is_conditional_jump() || matches!(self, Self::Loop)
+        self.is_conditional_jump()
+            || matches!(self, Self::Jcxz | Self::Loop | Self::Loope | Self::Loopne)
     }
 
     pub const fn is_binary_arithmetic(self) -> bool {
@@ -319,7 +367,7 @@ impl Mnemonic {
     pub const fn is_shift(self) -> bool {
         matches!(
             self,
-            Self::Shl | Self::Shr | Self::Sar | Self::Rol | Self::Ror
+            Self::Shl | Self::Shr | Self::Sar | Self::Rol | Self::Ror | Self::Rcl | Self::Rcr
         )
     }
 }
@@ -579,12 +627,10 @@ pub fn is_reserved_name(name: &str) -> bool {
 /// compiler diagnostics honest.
 pub const KNOWN_UNSUPPORTED_MNEMONICS: &[&str] = &[
     "AAA", "AAD", "AAM", "AAS", "CBW", "CLC", "CLD", "CLI", "CMC", "CMPSB", "CMPSW", "CWD", "DAA",
-    "DAS", "ESC", "IN", "INT3", "INTO", "IRET", "JCXZ", "JG", "JGE", "JL", "JLE", "JNP", "JP",
-    "JPE", "JPO", "LAHF", "LDS", "LEA", "LES", "LODSB", "LODSW", "MOVSB", "MOVSW", "OUT", "POPF",
-    "PUSHF", "REP", "REPE", "REPNE", "REPNZ", "REPZ", "RETF", "SAL", "SAHF", "SCASB", "SCASW",
-    "STC", "STD", "STI", "STOSB", "STOSW", "TEST", "WAIT", "XCHG", "XLAT", "LOCK", "JA", "JAE",
-    "JB", "JBE", "JNBE", "JNA", "JNAE", "JNB", "JNG", "JNGE", "JNL", "JNLE", "LOOPE", "LOOPNE",
-    "LOOPNZ", "LOOPZ", "MOVS", "STOS", "LODS", "SCAS", "CMPS", "INS", "OUTS", "PUSHA", "POPA",
+    "DAS", "ESC", "IN", "INT3", "INTO", "IRET", "LAHF", "LDS", "LEA", "LES", "LODSB", "LODSW",
+    "MOVSB", "MOVSW", "OUT", "POPF", "PUSHF", "REP", "REPE", "REPNE", "REPNZ", "REPZ", "RETF",
+    "SAHF", "SCASB", "SCASW", "STC", "STD", "STI", "STOSB", "STOSW", "TEST", "WAIT", "XCHG",
+    "XLAT", "LOCK", "MOVS", "STOS", "LODS", "SCAS", "CMPS", "INS", "OUTS", "PUSHA", "POPA",
     "ENTER", "LEAVE", "BOUND", "ARPL",
 ];
 

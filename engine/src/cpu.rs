@@ -1,0 +1,118 @@
+//! CPU state and the instruction-fetch loop.
+//!
+//! The CPU owns its register file, flags, memory, assembled program, the
+//! address-to-instruction lookup used for fetch, and execution status. The
+//! actual per-instruction semantics live in [`crate::execute`].
+
+use std::collections::HashMap;
+
+use crate::execution::{RuntimeFault, StepRecord};
+use crate::flags::Flags;
+use crate::instruction::{AssembledInstruction, AssembledProgram};
+use crate::memory::Memory;
+use crate::registers::Registers;
+
+/// Initial stack pointer used when a CPU session starts.
+pub const INITIAL_SP: u16 = 0xFFFE;
+
+/// Coarse execution state owned by the CPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CpuStatus {
+    Ready,
+    Running,
+    Halted,
+    Faulted,
+}
+
+/// A 16-bit 8086 CPU interpreting an assembled program.
+pub struct Cpu {
+    pub registers: Registers,
+    pub flags: Flags,
+    pub memory: Memory,
+    pub ip: u16,
+    pub status: CpuStatus,
+    pub step_count: u64,
+    program: AssembledProgram,
+    instruction_by_address: HashMap<u16, usize>,
+}
+
+impl Cpu {
+    /// Create a CPU with zeroed segments, `SP = FFFEh`, and `IP` at the
+    /// program entry point.
+    pub fn new(program: AssembledProgram) -> Self {
+        let mut memory = Memory::new();
+        memory.load_program(&program);
+        let instruction_by_address = program
+            .instructions
+            .iter()
+            .enumerate()
+            .map(|(index, instruction)| (instruction.address, index))
+            .collect();
+        Self {
+            registers: Registers {
+                sp: INITIAL_SP,
+                ..Registers::default()
+            },
+            flags: Flags::default(),
+            memory,
+            ip: program.entry,
+            status: CpuStatus::Ready,
+            step_count: 0,
+            program,
+            instruction_by_address,
+        }
+    }
+
+    pub fn program(&self) -> &AssembledProgram {
+        &self.program
+    }
+
+    /// Execute one instruction and return its before/after record.
+    pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
+        if self.status == CpuStatus::Halted {
+            return Err(RuntimeFault::ExecutionFinished);
+        }
+
+        let instruction = self.fetch_instruction()?.clone();
+        self.memory.clear_changes();
+
+        let registers_before = self.registers;
+        let flags_before = self.flags;
+        let ip_before = self.ip;
+
+        if let Err(fault) = self.execute(&instruction) {
+            self.status = CpuStatus::Faulted;
+            return Err(fault);
+        }
+
+        self.step_count += 1;
+        if self.status != CpuStatus::Halted {
+            self.status = CpuStatus::Running;
+        }
+
+        Ok(StepRecord {
+            instruction,
+            address: ip_before,
+            ip_before,
+            ip_after: self.ip,
+            registers_before,
+            registers_after: self.registers,
+            flags_before,
+            flags_after: self.flags,
+            memory_changes: self.memory.take_changes(),
+        })
+    }
+
+    fn fetch_instruction(&self) -> Result<&AssembledInstruction, RuntimeFault> {
+        if let Some(index) = self.instruction_by_address.get(&self.ip) {
+            return Ok(&self.program.instructions[*index]);
+        }
+        if self.program.data.iter().any(|data| {
+            let start = u32::from(data.address);
+            u32::from(self.ip) >= start && u32::from(self.ip) < start + data.size
+        }) {
+            return Err(RuntimeFault::InstructionPointerInData { ip: self.ip });
+        }
+        Err(RuntimeFault::InvalidInstructionPointer { ip: self.ip })
+    }
+}

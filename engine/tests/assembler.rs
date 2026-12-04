@@ -306,7 +306,7 @@ fn program_a_arithmetic() {
             .iter()
             .map(|instruction| (instruction.address, instruction.size))
             .collect::<Vec<_>>(),
-        vec![(0, 3), (3, 3), (6, 2), (8, 3), (11, 1)]
+        vec![(0, 3), (3, 3), (6, 2), (8, 4), (12, 1)]
     );
     assert_eq!(assembled.entry, 0);
     assert_eq!(assembled.source_map.len(), 5);
@@ -360,6 +360,96 @@ fn program_c_labels_and_loops() {
 }
 
 #[test]
+fn word_arithmetic_immediates_are_full_width() {
+    let assembled = program("SUB AX, 1\nADD BX, -1\nCMP CX, 10\nADD AL, 1\nHLT");
+    assert_eq!(
+        assembled
+            .instructions
+            .iter()
+            .map(|instruction| instruction.size)
+            .collect::<Vec<_>>(),
+        vec![4, 4, 4, 3, 1]
+    );
+    for instruction in &assembled.instructions[..3] {
+        assert_eq!(instruction.operands[1].size(), Size::Word);
+    }
+    assert_eq!(assembled.instructions[3].operands[1].size(), Size::Byte);
+}
+
+#[test]
+fn shifts_accept_only_one_or_cl() {
+    let assembled = program("SHL AX, 1\nSHL AX, CL\nRCL AX, 1\nRCR AL, CL");
+    assert_eq!(assembled.instructions.len(), 4);
+    assert_eq!(assembled.instructions[0].size, 2);
+    assert_eq!(assembled.instructions[1].size, 2);
+
+    assert_has_code("SHL AX, 2", codes::UNSUPPORTED_FORM);
+    assert_has_code(
+        "DB 0\none: DB 0\nSHL AX, OFFSET one",
+        codes::UNSUPPORTED_FORM,
+    );
+}
+
+#[test]
+fn sal_is_an_alias_for_shl_that_preserves_source_text() {
+    let assembled = program("SAL AX, 1");
+    assert_eq!(assembled.instructions[0].mnemonic, Mnemonic::Shl);
+    assert_eq!(assembled.instructions[0].text, "SAL");
+    assert_eq!(Mnemonic::from_name("sal"), Some(Mnemonic::Shl));
+}
+
+#[test]
+fn conditional_jump_aliases_normalise_to_canonical_mnemonics() {
+    let aliases = [
+        ("JA", Mnemonic::Ja),
+        ("JNBE", Mnemonic::Ja),
+        ("JAE", Mnemonic::Jnc),
+        ("JNB", Mnemonic::Jnc),
+        ("JB", Mnemonic::Jc),
+        ("JNAE", Mnemonic::Jc),
+        ("JBE", Mnemonic::Jbe),
+        ("JNA", Mnemonic::Jbe),
+        ("JG", Mnemonic::Jg),
+        ("JNLE", Mnemonic::Jg),
+        ("JGE", Mnemonic::Jge),
+        ("JNL", Mnemonic::Jge),
+        ("JL", Mnemonic::Jl),
+        ("JNGE", Mnemonic::Jl),
+        ("JLE", Mnemonic::Jle),
+        ("JNG", Mnemonic::Jle),
+        ("JP", Mnemonic::Jp),
+        ("JPE", Mnemonic::Jp),
+        ("JNP", Mnemonic::Jnp),
+        ("JPO", Mnemonic::Jnp),
+        ("JE", Mnemonic::Je),
+        ("JZ", Mnemonic::Je),
+        ("JNE", Mnemonic::Jne),
+        ("JNZ", Mnemonic::Jne),
+    ];
+    for (name, expected) in aliases {
+        assert_eq!(Mnemonic::from_name(name), Some(expected), "{name}");
+    }
+}
+
+#[test]
+fn jcxz_and_loop_variants_are_two_byte_short_jumps() {
+    let assembled = program("JCXZ done\nLOOP done\nLOOPE done\nLOOPNE done\ndone: HLT");
+    assert_eq!(
+        assembled
+            .instructions
+            .iter()
+            .map(|instruction| instruction.size)
+            .collect::<Vec<_>>(),
+        vec![2, 2, 2, 2, 1]
+    );
+    let result = assemble(&format!("back:\n{}\nLOOPE back", "NOP\n".repeat(128)));
+    assert!(result
+        .diagnostics
+        .iter()
+        .any(|d| d.code == codes::JUMP_RANGE));
+}
+
+#[test]
 fn positive_limitations_are_reported_explicitly() {
     assert_has_code("PUSH 5", codes::UNSUPPORTED_FORM);
     assert_has_code("SHL AX, 2", codes::UNSUPPORTED_FORM);
@@ -370,8 +460,10 @@ fn positive_limitations_are_reported_explicitly() {
     assert_has_code("FOOBAR AX", codes::UNKNOWN_INSTRUCTION);
     assert_has_code("COUNT EQU 5", codes::UNSUPPORTED_DIRECTIVE);
     assert_has_code("value DB 10", codes::INVALID_LABEL);
-    assert_has_code("SAL AX, 1", codes::UNSUPPORTED_INSTRUCTION);
-    assert_has_code("JA done", codes::UNSUPPORTED_INSTRUCTION);
+    assert_has_code("SHL AX, 2", codes::UNSUPPORTED_FORM);
+    assert_has_code("SHL AX, OFFSET done", codes::UNSUPPORTED_FORM);
+    assert_has_code("CLC", codes::UNSUPPORTED_INSTRUCTION);
+    assert_has_code("XCHG AX, BX", codes::UNSUPPORTED_INSTRUCTION);
     assert_has_code("MOV EAX, 1", codes::UNSUPPORTED_FORM);
     assert_has_code("MOV AX, IP", codes::UNSUPPORTED_FORM);
     assert_has_code("MOV AX, [EAX]", codes::UNSUPPORTED_FORM);
@@ -429,22 +521,49 @@ fn every_supported_mnemonic_has_a_valid_form() {
         XOR AX, AX
         NOT AX
         SHL AX, 1
+        SAL AX, 1
         SHR BYTE PTR [BX], 1
         SAR AX, CL
         ROL AX, 1
         ROR AX, CL
+        RCL AX, 1
+        RCR AL, CL
         JMP done
         JE done
         JZ done
         JNE done
         JNZ done
+        JA done
+        JNBE done
+        JAE done
+        JNB done
         JC done
+        JNAE done
         JNC done
+        JBE done
+        JNA done
+        JG done
+        JNLE done
+        JGE done
+        JNL done
+        JL done
+        JNGE done
+        JLE done
+        JNG done
+        JP done
+        JPE done
+        JNP done
+        JPO done
         JO done
         JNO done
         JS done
         JNS done
+        JCXZ done
         LOOP done
+        LOOPE done
+        LOOPZ done
+        LOOPNE done
+        LOOPNZ done
         PUSH AX
         POP BX
         CALL done
@@ -456,7 +575,7 @@ fn every_supported_mnemonic_has_a_valid_form() {
         HLT
     "#;
     let assembled = program(source);
-    assert_eq!(assembled.instructions.len(), 43);
+    assert_eq!(assembled.instructions.len(), 70);
 }
 
 #[test]

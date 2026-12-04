@@ -710,12 +710,12 @@ fn validate_binary(instruction: &Instruction) -> Check {
         (Operand::Immediate(_), _) => unreachable!("checked above"),
     };
 
-    let source_width = match source {
-        Operand::Immediate(expression) => arithmetic_immediate_width(width, expression),
-        _ => width,
-    };
-
-    Ok(make_form(instruction, vec![width, source_width]))
+    // The generic opcode + ModR/M + immediate model always uses an immediate
+    // as wide as the operation. The 8086's sign-extended 8-bit form
+    // (83 /r ib) for word arithmetic is a separate encoding that this
+    // assembler deliberately does not model, so SUB AX, 1 reserves a full
+    // word. Byte destinations still use a byte immediate.
+    Ok(make_form(instruction, vec![width, width]))
 }
 
 fn validate_inc_dec(instruction: &Instruction) -> Check {
@@ -830,7 +830,11 @@ fn validate_shift(instruction: &Instruction) -> Check {
             ))
         }
         Operand::Immediate(expression) => {
-            if expression.symbol.is_none() && expression.addend != 1 {
+            // Only the literal count 1 has a dedicated 8086 encoding. A
+            // symbol that happens to resolve to 1 still has no defined
+            // encoding in this model, so it is rejected rather than silently
+            // treated as an immediate byte.
+            if expression.symbol.is_some() || expression.addend != 1 {
                 return Err(fail(
                     codes::UNSUPPORTED_FORM,
                     "the 8086 supports only a shift count of 1 or CL",
@@ -945,17 +949,6 @@ fn effective_address_bytes(memory: &MemoryOperand) -> u32 {
         1
     } else {
         2
-    }
-}
-
-fn arithmetic_immediate_width(width: Size, expression: &Expr) -> Size {
-    if width == Size::Byte {
-        return Size::Byte;
-    }
-    if expression.symbol.is_none() && (-128..=127).contains(&expression.addend) {
-        Size::Byte
-    } else {
-        Size::Word
     }
 }
 
