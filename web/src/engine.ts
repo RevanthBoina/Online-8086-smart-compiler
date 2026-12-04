@@ -236,7 +236,9 @@ export class Engine {
 
   /** Assemble source through the Rust assembler and start a fresh session. */
   assemble(source: string): AssemblyReport {
-    const bytes = encoder.encode(source);
+    // A blank line has the same assembly semantics as an empty source while
+    // still providing an exact, nonzero registered allocation to the ABI.
+    const bytes = encoder.encode(source || "\n");
     const pointer = this.exports.engine_alloc(bytes.length || 1);
     if (!pointer) throw new EngineError('runtime', 'The engine could not allocate source memory.');
     try {

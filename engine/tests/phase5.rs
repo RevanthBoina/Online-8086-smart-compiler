@@ -69,7 +69,7 @@ fn stack_procedures_and_8086_sp_semantics() {
 }
 #[test]
 fn dos_output_termination_and_reset() {
-    let mut s = session("MOV DX, OFFSET msg\nMOV AH, 09h\nINT 21h\nMOV AX, 4C00h\nINT 21h\nmsg DB 'Hello from 8086!$'");
+    let mut s = session("MOV DX, OFFSET msg\nMOV AH, 09h\nINT 21h\nMOV AX, 4C00h\nINT 21h\nmsg: DB 'Hello from 8086!$'");
     assert_eq!(s.run(100), ExecutionStatus::Terminated);
     assert_eq!(s.cpu().output, "Hello from 8086!");
     assert_eq!(s.cpu().exit_code, Some(0));
