@@ -37,9 +37,10 @@ test.describe('compiler workspace', () => {
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
 
     await page.getByTestId('control-assemble').click();
-    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+    await expect(page.getByTestId('control-step')).toBeEnabled();
 
     await page.getByTestId('control-run').click();
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     await expect(page.getByTestId('reg-AX')).toContainText('000F');
     await expect(page.getByTestId('reg-BX')).toContainText('000A');
     await expect(page.getByTestId('reg-CX')).toContainText('000F');
@@ -55,9 +56,10 @@ test.describe('compiler workspace', () => {
   test('steps one instruction and shows real flags', async ({ page }) => {
     await page.goto('./compile/');
     await page.getByTestId('control-assemble').click();
-    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+    await expect(page.getByTestId('control-step')).toBeEnabled();
 
     await page.getByTestId('control-step').click();
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     await expect(page.getByTestId('reg-AX')).toContainText('0005');
     await expect(page.getByTestId('reg-AL')).toContainText('05');
   });
@@ -67,6 +69,7 @@ test.describe('compiler workspace', () => {
     await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 2\n')}`);
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
     await page.getByTestId('control-assemble').click();
+    await page.getByRole('button', { name: /Errors · View diagnostics/ }).click();
     await expect(page.getByTestId('build-summary')).toContainText('Assembly failed');
     const diagnostics = page.getByTestId('diagnostics');
     await expect(diagnostics).toContainText('E3009');
@@ -75,14 +78,15 @@ test.describe('compiler workspace', () => {
   });
 
   test('a runtime fault is reported with its source line', async ({ page }) => {
-    await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 1\n')}`);
+    await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nDIV BL\n')}`);
     await page.getByTestId('control-assemble').click();
-    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+    await expect(page.getByTestId('control-step')).toBeEnabled();
     await page.getByTestId('control-step').click();
     await page.getByTestId('control-step').click();
+    await page.getByRole('button', { name: /Errors · View diagnostics/ }).click();
     const fault = page.getByTestId('runtime-fault');
-    await expect(fault).toContainText('unsupported-instruction');
-    await expect(fault).toContainText('SHL');
+    await expect(fault).toContainText('division-error');
+    await expect(fault).toContainText('division');
     await expect(page.getByTestId('control-step')).toBeDisabled();
   });
 
