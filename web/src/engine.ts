@@ -13,6 +13,7 @@ export type ExecutionStatus =
   | 'running'
   | 'paused'
   | 'halted'
+  | 'terminated'
   | 'faulted'
   | 'step-limit-reached';
 
@@ -76,6 +77,10 @@ export type RuntimeFault = {
     | 'invalid-instruction-pointer'
     | 'instruction-pointer-in-data'
     | 'unsupported-instruction'
+    | 'division-error'
+    | 'unsupported-interrupt'
+    | 'unsupported-dos-function'
+    | 'unterminated-string'
     | 'invalid-operand'
     | 'invalid-register-write'
     | 'execution-finished'
@@ -115,6 +120,9 @@ export type SessionState = {
   stepCount: number;
   resumable: boolean;
   halted: boolean;
+  terminated: boolean;
+  exitCode: number | null;
+  output: string;
   registers: Registers;
   flags: Flags;
   fault: RuntimeFault | null;

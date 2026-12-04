@@ -64,6 +64,13 @@ pub enum RuntimeFault {
         register: Register,
         location: Option<FaultLocation>,
     },
+    /// A runtime execution fault with an instruction location.
+    ExecutionError {
+        address: u16,
+        kind: &'static str,
+        message: String,
+        location: Option<FaultLocation>,
+    },
     /// The session already halted, faulted or exhausted its budget.
     ExecutionFinished,
     /// The session reached its reserved hard step limit.
@@ -79,6 +86,19 @@ impl RuntimeFault {
         }
     }
 
+    pub(crate) fn execution_error(
+        address: u16,
+        kind: &'static str,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::ExecutionError {
+            address,
+            kind,
+            message: message.into(),
+            location: None,
+        }
+    }
+
     /// Stable machine-readable fault name used by the JSON boundary.
     pub const fn kind(&self) -> &'static str {
         match self {
@@ -87,6 +107,7 @@ impl RuntimeFault {
             Self::UnsupportedInstruction { .. } => "unsupported-instruction",
             Self::InvalidOperand { .. } => "invalid-operand",
             Self::InvalidRegisterWrite { .. } => "invalid-register-write",
+            Self::ExecutionError { kind, .. } => kind,
             Self::ExecutionFinished => "execution-finished",
             Self::StepLimitExceeded => "step-limit-exceeded",
         }
@@ -97,9 +118,9 @@ impl RuntimeFault {
         match self {
             Self::InvalidInstructionPointer { ip, .. }
             | Self::InstructionPointerInData { ip, .. } => Some(*ip),
-            Self::UnsupportedInstruction { address, .. } | Self::InvalidOperand { address, .. } => {
-                Some(*address)
-            }
+            Self::UnsupportedInstruction { address, .. }
+            | Self::InvalidOperand { address, .. }
+            | Self::ExecutionError { address, .. } => Some(*address),
             Self::InvalidRegisterWrite { .. }
             | Self::ExecutionFinished
             | Self::StepLimitExceeded => None,
@@ -112,7 +133,8 @@ impl RuntimeFault {
             | Self::InstructionPointerInData { location, .. }
             | Self::UnsupportedInstruction { location, .. }
             | Self::InvalidOperand { location, .. }
-            | Self::InvalidRegisterWrite { location, .. } => *location,
+            | Self::InvalidRegisterWrite { location, .. }
+            | Self::ExecutionError { location, .. } => *location,
             Self::ExecutionFinished | Self::StepLimitExceeded => None,
         }
     }
@@ -124,7 +146,8 @@ impl RuntimeFault {
             | Self::InstructionPointerInData { location, .. }
             | Self::UnsupportedInstruction { location, .. }
             | Self::InvalidOperand { location, .. }
-            | Self::InvalidRegisterWrite { location, .. } => Some(location),
+            | Self::InvalidRegisterWrite { location, .. }
+            | Self::ExecutionError { location, .. } => Some(location),
             Self::ExecutionFinished | Self::StepLimitExceeded => None,
         };
         if let Some(slot) = slot {
@@ -179,6 +202,9 @@ impl fmt::Display for RuntimeFault {
                 "{} cannot be written by this instruction",
                 register.name()
             ),
+            Self::ExecutionError {
+                address, message, ..
+            } => write!(formatter, "{message} at offset {address:#06X}"),
             Self::ExecutionFinished => formatter.write_str("the execution session has finished"),
             Self::StepLimitExceeded => formatter.write_str("the execution step limit was reached"),
         }

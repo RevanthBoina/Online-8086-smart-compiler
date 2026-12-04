@@ -288,6 +288,20 @@ pub fn session_json(session: &ExecutionSession) -> String {
     json.key("halted")
         .boolean(session.status() == ExecutionStatus::Halted)
         .raw(",");
+    json.key("output").string(&session.cpu().output).raw(",");
+    json.key("terminated")
+        .boolean(session.status() == ExecutionStatus::Terminated)
+        .raw(",");
+    json.key("exitCode");
+    match session.cpu().exit_code {
+        Some(code) => {
+            json.number(code);
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
     json.key("registers")
         .raw(&register_snapshot(session.registers()))
         .raw(",");
@@ -463,7 +477,28 @@ fn code_size(program: &AssembledProgram) -> u32 {
 
 /// Mnemonics the interpreter can execute today, for the UI's guidance panel.
 pub fn supported_mnemonics() -> Vec<&'static str> {
-    const SUPPORTED: [Mnemonic; 31] = [
+    const SUPPORTED: &[Mnemonic] = &[
+        Mnemonic::Shl,
+        Mnemonic::Shr,
+        Mnemonic::Sar,
+        Mnemonic::Rol,
+        Mnemonic::Ror,
+        Mnemonic::Rcl,
+        Mnemonic::Rcr,
+        Mnemonic::Mul,
+        Mnemonic::Imul,
+        Mnemonic::Div,
+        Mnemonic::Idiv,
+        Mnemonic::Push,
+        Mnemonic::Pop,
+        Mnemonic::Call,
+        Mnemonic::Ret,
+        Mnemonic::Int,
+        Mnemonic::Jns,
+        Mnemonic::Jcxz,
+        Mnemonic::Loop,
+        Mnemonic::Loope,
+        Mnemonic::Loopne,
         Mnemonic::Mov,
         Mnemonic::Add,
         Mnemonic::Adc,

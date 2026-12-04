@@ -48,6 +48,8 @@ pub enum ExecutionStatus {
     Paused,
     /// A HLT instruction stopped execution.
     Halted,
+    /// DOS function 4Ch terminated the program.
+    Terminated,
     /// Execution stopped because of a runtime fault.
     Faulted,
     /// The reserved hard session limit was reached.
@@ -57,7 +59,10 @@ pub enum ExecutionStatus {
 impl ExecutionStatus {
     /// True when the session cannot make progress any more.
     pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Halted | Self::Faulted | Self::StepLimitReached)
+        matches!(
+            self,
+            Self::Halted | Self::Terminated | Self::Faulted | Self::StepLimitReached
+        )
     }
 
     /// True when another instruction can be executed.
@@ -72,6 +77,7 @@ impl ExecutionStatus {
             Self::Running => "running",
             Self::Paused => "paused",
             Self::Halted => "halted",
+            Self::Terminated => "terminated",
             Self::Faulted => "faulted",
             Self::StepLimitReached => "step-limit-reached",
         }
@@ -279,6 +285,7 @@ impl ExecutionSession {
             Ok(record) => {
                 self.status = match self.cpu.status {
                     CpuStatus::Halted => ExecutionStatus::Halted,
+                    CpuStatus::Terminated => ExecutionStatus::Terminated,
                     CpuStatus::Faulted => ExecutionStatus::Faulted,
                     CpuStatus::Ready | CpuStatus::Running => ExecutionStatus::Running,
                 };
@@ -326,7 +333,7 @@ impl ExecutionSession {
         while self.cpu.step_count < end {
             match self.step() {
                 Ok(_) => {
-                    if self.status == ExecutionStatus::Halted {
+                    if self.status.is_terminal() {
                         return self.status;
                     }
                 }

@@ -128,11 +128,10 @@ describe('engine ABI v2', () => {
 
   it('propagates runtime faults and unsupported instructions', async () => {
     const engine = await realEngine();
-    engine.assemble('MOV AX, 1\nSHL AX, 1');
+    engine.assemble('MOV AX, 1\nDIV BL');
     const state = engine.run(10);
     expect(state.status).toBe('faulted');
-    expect(state.fault?.kind).toBe('unsupported-instruction');
-    expect(state.fault?.mnemonic).toBe('SHL');
+    expect(state.fault?.kind).toBe('division-error');
     expect(state.fault?.line?.line).toBe(2);
     expect(state.resumable).toBe(false);
     engine.dispose();

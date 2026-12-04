@@ -66,10 +66,7 @@ fn module_loads_and_reports_supported_mnemonics() {
     let json = read_result(engine_supported_mnemonics());
     assert!(json.contains("\"MOV\""), "{json}");
     assert!(json.contains("\"HLT\""), "{json}");
-    assert!(
-        !json.contains("\"SHL\""),
-        "shifts are not executed yet: {json}"
-    );
+    assert!(json.contains("\"SHL\""), "{json}");
     engine_reset_allocator();
 }
 
@@ -191,16 +188,11 @@ fn memory_reads_return_actual_memory_values() {
 #[test]
 fn runtime_faults_are_propagated_with_source_locations() {
     engine_reset_allocator();
-    assemble("MOV AX, 1\nSHL AX, 1");
+    assemble("MOV AX, 1\nDIV BL");
     let state = read_result(engine_run(10));
     assert_eq!(field(&state, "status"), Some("faulted"), "{state}");
-    assert_eq!(
-        field(&state, "kind"),
-        Some("unsupported-instruction"),
-        "{state}"
-    );
+    assert_eq!(field(&state, "kind"), Some("division-error"), "{state}");
     assert!(state.contains("\"line\":{\"line\":2"), "{state}");
-    assert!(state.contains("\"mnemonic\":\"SHL\""), "{state}");
     assert_eq!(field(&state, "resumable"), Some("false"));
 
     // Faults are sticky.

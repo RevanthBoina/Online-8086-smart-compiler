@@ -378,33 +378,12 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
 }
 
 #[test]
-fn unsupported_instructions_fault_explicitly() {
-    let mut session = start("SHL AX, 1");
-    assert_eq!(
-        session.step(),
-        Err(RuntimeFault::UnsupportedInstruction {
-            mnemonic: Mnemonic::Shl,
-            address: 0,
-            location: Some(FaultLocation::new(1, 1, 9)),
-        })
-    );
-    assert_eq!(session.status(), ExecutionStatus::Faulted);
-    assert_eq!(
-        session.fault(),
-        Some(&RuntimeFault::UnsupportedInstruction {
-            mnemonic: Mnemonic::Shl,
-            address: 0,
-            location: Some(FaultLocation::new(1, 1, 9)),
-        })
-    );
-    // A faulted session remains safe and reports the same fault again.
+fn unsupported_interrupt_faults_explicitly() {
+    let mut session = start("INT 10h");
+    let fault = session.step().unwrap_err();
+    assert_eq!(fault.kind(), "unsupported-interrupt");
+    assert_eq!(fault.location().unwrap().line, 1);
     assert!(session.step().is_err());
-
-    for source in ["PUSH AX", "POP BX", "CALL target\ntarget: RET", "INT 21h"] {
-        let mut other = start(source);
-        assert!(other.step().is_err(), "{source}");
-        assert_eq!(other.status(), ExecutionStatus::Faulted, "{source}");
-    }
 }
 
 #[test]
@@ -521,14 +500,14 @@ fn step_records_expose_register_and_flag_deltas() {
 
 #[test]
 fn runtime_faults_carry_source_locations() {
-    let mut session = start("MOV AX, 1\nSHL AX, 1");
+    let mut session = start("MOV AX, 1\nDIV BL");
     let fault = session.step().and_then(|_| session.step()).unwrap_err();
-    assert_eq!(fault.location(), Some(FaultLocation::new(2, 1, 9)));
-    let mut again = start("MOV AX, 1\nSHL AX, 1");
+    assert_eq!(fault.location(), Some(FaultLocation::new(2, 1, 6)));
+    let mut again = start("MOV AX, 1\nDIV BL");
     again.run(10);
     assert_eq!(
         again.fault().and_then(|fault| fault.location()),
-        Some(FaultLocation::new(2, 1, 9))
+        Some(FaultLocation::new(2, 1, 6))
     );
 }
 

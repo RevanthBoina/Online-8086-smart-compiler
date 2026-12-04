@@ -56,6 +56,15 @@ export function useCompiler() {
   const [historyLimit, setHistoryLimitState] = useState(64);
   const [history, setHistory] = useState<StepRecord[]>([]);
   const engineRef = useRef<Engine | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const generation = useRef(0);
+  const [running, setRunning] = useState(false);
+  const cancelRun = useCallback(() => {
+    generation.current++;
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    setRunning(false);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +82,8 @@ export function useCompiler() {
       });
     return () => {
       active = false;
+      generation.current++;
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
       const engine = engineRef.current;
       engineRef.current = null;
       engine?.dispose();
@@ -139,6 +150,7 @@ export function useCompiler() {
   }, [syncHistory]);
 
   const assemble = useCallback(() => {
+    cancelRun();
     const active = engineRef.current;
     if (!active) return;
     setBusy(true);
@@ -167,7 +179,7 @@ export function useCompiler() {
     } finally {
       setBusy(false);
     }
-  }, [historyLimit, memoryAddress, refreshMemory, source]);
+  }, [cancelRun, historyLimit, memoryAddress, refreshMemory, source]);
 
   const step = useCallback(() => {
     const active = engineRef.current;
@@ -185,33 +197,29 @@ export function useCompiler() {
 
   const run = useCallback(() => {
     const active = engineRef.current;
-    if (!active || !session?.resumable) return;
-    setBusy(true);
+    if (!active || !session?.resumable || running) return;
+    const token = ++generation.current;
+    setRunning(true);
     setError(null);
-    try {
-      applySession(active.run(RUN_BURST));
-    } catch (failure) {
-      setError(describeError(failure).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [applySession, session?.resumable]);
-
-  const continueRunning = useCallback(() => {
-    const active = engineRef.current;
-    if (!active || !session?.resumable) return;
-    setBusy(true);
-    setError(null);
-    try {
-      applySession(active.continueRunning());
-    } catch (failure) {
-      setError(describeError(failure).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [applySession, session?.resumable]);
+    const batch = () => {
+      if (token !== generation.current || engineRef.current !== active) return;
+      try {
+        const next = active.run(RUN_BURST);
+        applySession(next);
+        if (next.resumable) timerRef.current = setTimeout(batch, 0);
+        else { timerRef.current = null; setRunning(false); }
+      } catch (failure) {
+        setError(describeError(failure).message);
+        setRunning(false);
+      }
+    };
+    timerRef.current = setTimeout(batch, 0);
+  }, [applySession, running, session?.resumable]);
+  const continueRunning = run;
+  const pause = cancelRun;
 
   const reset = useCallback(() => {
+    cancelRun();
     const active = engineRef.current;
     if (!active) return;
     setBusy(true);
@@ -226,9 +234,10 @@ export function useCompiler() {
     } finally {
       setBusy(false);
     }
-  }, [applySession]);
+  }, [applySession, cancelRun]);
 
   const loadSource = useCallback((next: string) => {
+    cancelRun();
     setSource(next);
     setReport(null);
     setSession(null);
@@ -246,7 +255,7 @@ export function useCompiler() {
     }
     setMemory(initialMemoryWindow());
     setMemoryAddress(0);
-  }, []);
+  }, [cancelRun]);
 
   const goToMemory = useCallback(
     (address: number) => {
@@ -269,7 +278,7 @@ export function useCompiler() {
   const diagnostics: Diagnostic[] = report?.diagnostics ?? [];
   const runtimeFault = session?.fault ?? null;
   const canAssemble = Boolean(engine) && !busy;
-  const canStep = Boolean(session?.resumable) && !busy;
+  const canStep = Boolean(session?.resumable) && !busy && !running;
   const canRun = canStep;
   const canContinue = canStep;
   const canReset = Boolean(session) && !busy;
@@ -292,6 +301,8 @@ export function useCompiler() {
     highlightAddress,
     changedAddresses,
     busy,
+    running,
+    pause,
     error,
     assemble,
     step,

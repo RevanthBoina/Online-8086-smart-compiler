@@ -31,6 +31,20 @@ impl Cpu {
                 Ok(())
             }
             Mnemonic::Mov => self.execute_mov(instruction),
+            Mnemonic::Shl
+            | Mnemonic::Shr
+            | Mnemonic::Sar
+            | Mnemonic::Rol
+            | Mnemonic::Ror
+            | Mnemonic::Rcl
+            | Mnemonic::Rcr => self.execute_shift(instruction),
+            Mnemonic::Mul | Mnemonic::Imul | Mnemonic::Div | Mnemonic::Idiv => {
+                self.execute_mul_div(instruction)
+            }
+            Mnemonic::Push | Mnemonic::Pop | Mnemonic::Call | Mnemonic::Ret => {
+                self.execute_stack(instruction)
+            }
+            Mnemonic::Int => self.execute_interrupt(instruction),
             Mnemonic::Add
             | Mnemonic::Adc
             | Mnemonic::Sub
@@ -73,6 +87,274 @@ impl Cpu {
                 location: None,
             }),
         }
+    }
+
+    // Undefined flags are deliberately preserved. Count is the full 8086 CL,
+    // not the five-bit masked count introduced by later processors.
+    fn execute_shift(&mut self, ins: &AssembledInstruction) -> Result<(), RuntimeFault> {
+        let dest = &ins.operands[0];
+        let count = self.read_operand(&ins.operands[1], ins.address)? as u8;
+        if count == 0 {
+            self.advance(ins.size);
+            return Ok(());
+        }
+        let width = dest.size();
+        let bits = if width == Size::Byte { 8 } else { 16 };
+        let mask = Flags::width_mask(width) as u16;
+        let sign = 1u16 << (bits - 1);
+        let original = self.read_operand(dest, ins.address)? & mask;
+        let mut value = original;
+        for _ in 0..count {
+            let old_carry = self.flags.carry;
+            match ins.mnemonic {
+                Mnemonic::Shl => {
+                    self.flags.carry = value & sign != 0;
+                    value = (value << 1) & mask;
+                }
+                Mnemonic::Shr => {
+                    self.flags.carry = value & 1 != 0;
+                    value >>= 1;
+                }
+                Mnemonic::Sar => {
+                    self.flags.carry = value & 1 != 0;
+                    value = (value >> 1) | (value & sign);
+                }
+                Mnemonic::Rol => {
+                    self.flags.carry = value & sign != 0;
+                    value = ((value << 1) & mask) | u16::from(self.flags.carry);
+                }
+                Mnemonic::Ror => {
+                    self.flags.carry = value & 1 != 0;
+                    value = (value >> 1) | if self.flags.carry { sign } else { 0 };
+                }
+                Mnemonic::Rcl => {
+                    self.flags.carry = value & sign != 0;
+                    value = ((value << 1) & mask) | u16::from(old_carry);
+                }
+                Mnemonic::Rcr => {
+                    self.flags.carry = value & 1 != 0;
+                    value = (value >> 1) | if old_carry { sign } else { 0 };
+                }
+                _ => unreachable!(),
+            }
+        }
+        if matches!(ins.mnemonic, Mnemonic::Shl | Mnemonic::Shr | Mnemonic::Sar) {
+            self.flags.zero = value == 0;
+            self.flags.sign = value & sign != 0;
+            self.flags.parity = Flags::even_parity(value as u8);
+        }
+        if count == 1 {
+            self.flags.overflow = match ins.mnemonic {
+                Mnemonic::Shl | Mnemonic::Rol | Mnemonic::Rcl => {
+                    (value & sign != 0) ^ self.flags.carry
+                }
+                Mnemonic::Shr => original & sign != 0,
+                Mnemonic::Sar => false,
+                Mnemonic::Ror | Mnemonic::Rcr => (value & sign != 0) ^ (value & (sign >> 1) != 0),
+                _ => unreachable!(),
+            };
+        }
+        self.write_operand(dest, value, ins.address)?;
+        self.advance(ins.size);
+        Ok(())
+    }
+
+    fn execute_mul_div(&mut self, ins: &AssembledInstruction) -> Result<(), RuntimeFault> {
+        let op = &ins.operands[0];
+        let v = self.read_operand(op, ins.address)?;
+        let byte = op.size() == Size::Byte;
+        match ins.mnemonic {
+            Mnemonic::Mul => {
+                let product = if byte {
+                    u32::from(self.registers.ax & 0xff) * u32::from(v)
+                } else {
+                    u32::from(self.registers.ax) * u32::from(v)
+                };
+                self.registers.ax = product as u16;
+                if !byte {
+                    self.registers.dx = (product >> 16) as u16;
+                }
+                self.flags.carry = if byte {
+                    product > 0xff
+                } else {
+                    product > 0xffff
+                };
+                self.flags.overflow = self.flags.carry;
+            }
+            Mnemonic::Imul => {
+                let product = if byte {
+                    i32::from(self.registers.ax as u8 as i8) * i32::from(v as u8 as i8)
+                } else {
+                    i32::from(self.registers.ax as i16) * i32::from(v as i16)
+                };
+                self.registers.ax = product as u16;
+                if !byte {
+                    self.registers.dx = (product >> 16) as u16;
+                }
+                self.flags.carry = if byte {
+                    !(-128..=127).contains(&product)
+                } else {
+                    !(-32768..=32767).contains(&product)
+                };
+                self.flags.overflow = self.flags.carry;
+            }
+            Mnemonic::Div | Mnemonic::Idiv => {
+                // Compute in i64 before writing any implicit register, including
+                // the signed minimum divided by minus one case.
+                let (dividend, divisor, min, max) = match (ins.mnemonic, byte) {
+                    (Mnemonic::Div, true) => (i64::from(self.registers.ax), i64::from(v), 0, 255),
+                    (Mnemonic::Div, false) => (
+                        i64::from(
+                            (u32::from(self.registers.dx) << 16) | u32::from(self.registers.ax),
+                        ),
+                        i64::from(v),
+                        0,
+                        65535,
+                    ),
+                    (Mnemonic::Idiv, true) => (
+                        i64::from(self.registers.ax as i16),
+                        i64::from(v as u8 as i8),
+                        -128,
+                        127,
+                    ),
+                    _ => (
+                        i64::from(
+                            ((u32::from(self.registers.dx) << 16) | u32::from(self.registers.ax))
+                                as i32,
+                        ),
+                        i64::from(v as i16),
+                        -32768,
+                        32767,
+                    ),
+                };
+                if divisor == 0 {
+                    return Err(RuntimeFault::execution_error(
+                        ins.address,
+                        "division-error",
+                        "division by zero",
+                    ));
+                }
+                let quotient = dividend / divisor;
+                if quotient < min || quotient > max {
+                    return Err(RuntimeFault::execution_error(
+                        ins.address,
+                        "division-error",
+                        "division quotient overflow",
+                    ));
+                }
+                let remainder = dividend % divisor;
+                if byte {
+                    self.registers.ax = (quotient as u8 as u16) | ((remainder as u8 as u16) << 8);
+                } else {
+                    self.registers.ax = quotient as u16;
+                    self.registers.dx = remainder as u16;
+                }
+            }
+            _ => unreachable!(),
+        }
+        self.advance(ins.size);
+        Ok(())
+    }
+
+    fn execute_stack(&mut self, ins: &AssembledInstruction) -> Result<(), RuntimeFault> {
+        match ins.mnemonic {
+            Mnemonic::Push => {
+                let operand = &ins.operands[0];
+                let value = if matches!(operand, ResolvedOperand::Register(Register::Sp)) {
+                    self.registers.sp.wrapping_sub(2)
+                } else {
+                    self.read_operand(operand, ins.address)?
+                };
+                self.push_word(value);
+                self.advance(ins.size);
+            }
+            Mnemonic::Pop => {
+                let operand = &ins.operands[0];
+                if matches!(operand, ResolvedOperand::Register(Register::Cs)) {
+                    return Err(RuntimeFault::UnsupportedInstruction {
+                        mnemonic: ins.mnemonic,
+                        address: ins.address,
+                        location: None,
+                    });
+                }
+                let value = self.memory.read_word(self.registers.ss, self.registers.sp);
+                self.registers.sp = self.registers.sp.wrapping_add(2);
+                self.write_operand(operand, value, ins.address)?;
+                self.advance(ins.size);
+            }
+            Mnemonic::Call => {
+                let target = self.read_operand(&ins.operands[0], ins.address)?;
+                self.push_word(self.ip.wrapping_add(ins.size as u16));
+                self.ip = target;
+            }
+            Mnemonic::Ret => {
+                let extra = if let Some(op) = ins.operands.first() {
+                    self.read_operand(op, ins.address)?
+                } else {
+                    0
+                };
+                self.ip = self.memory.read_word(self.registers.ss, self.registers.sp);
+                self.registers.sp = self.registers.sp.wrapping_add(2).wrapping_add(extra);
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+    fn push_word(&mut self, value: u16) {
+        self.registers.sp = self.registers.sp.wrapping_sub(2);
+        self.memory
+            .write_word(self.registers.ss, self.registers.sp, value);
+    }
+
+    fn execute_interrupt(&mut self, ins: &AssembledInstruction) -> Result<(), RuntimeFault> {
+        let vector = self.read_operand(&ins.operands[0], ins.address)?;
+        if vector != 0x21 {
+            return Err(RuntimeFault::execution_error(
+                ins.address,
+                "unsupported-interrupt",
+                format!("unsupported interrupt {vector:02X}h"),
+            ));
+        }
+        match self.registers.read(Register::Ah) {
+            0x02 => self
+                .output
+                .push(self.registers.read(Register::Dl) as u8 as char),
+            0x09 => {
+                let mut bytes = Vec::new();
+                let mut offset = self.registers.dx;
+                let mut terminated = false;
+                for _ in 0..65536 {
+                    let b = self.memory.read_byte(self.registers.ds, offset);
+                    if b == b'$' {
+                        terminated = true;
+                        break;
+                    }
+                    bytes.push(b);
+                    offset = offset.wrapping_add(1);
+                }
+                if !terminated {
+                    return Err(RuntimeFault::execution_error(
+                        ins.address,
+                        "unterminated-string",
+                        "DOS string has no terminator within 64 KiB",
+                    ));
+                }
+                self.output.extend(bytes.into_iter().map(char::from));
+            }
+            0x4c => {
+                self.exit_code = Some(self.registers.read(Register::Al) as u8);
+                self.status = CpuStatus::Terminated;
+            }
+            function => {
+                return Err(RuntimeFault::execution_error(
+                    ins.address,
+                    "unsupported-dos-function",
+                    format!("unsupported DOS function {function:02X}h"),
+                ))
+            }
+        }
+        self.advance(ins.size);
+        Ok(())
     }
 
     fn execute_mov(&mut self, instruction: &AssembledInstruction) -> Result<(), RuntimeFault> {

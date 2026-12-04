@@ -22,6 +22,7 @@ pub enum CpuStatus {
     Ready,
     Running,
     Halted,
+    Terminated,
     Faulted,
 }
 
@@ -33,6 +34,8 @@ pub struct Cpu {
     pub ip: u16,
     pub status: CpuStatus,
     pub step_count: u64,
+    pub output: String,
+    pub exit_code: Option<u8>,
     program: AssembledProgram,
     instruction_by_address: HashMap<u16, usize>,
     /// Source location of the most recent fault, when known.
@@ -61,6 +64,8 @@ impl Cpu {
             ip: program.entry,
             status: CpuStatus::Ready,
             step_count: 0,
+            output: String::new(),
+            exit_code: None,
             program,
             instruction_by_address,
             fault_location: None,
@@ -73,7 +78,7 @@ impl Cpu {
 
     /// Execute one instruction and return its before/after record.
     pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
-        if self.status == CpuStatus::Halted {
+        if matches!(self.status, CpuStatus::Halted | CpuStatus::Terminated) {
             return Err(RuntimeFault::ExecutionFinished);
         }
 
@@ -93,7 +98,7 @@ impl Cpu {
         }
 
         self.step_count += 1;
-        if self.status != CpuStatus::Halted {
+        if !matches!(self.status, CpuStatus::Halted | CpuStatus::Terminated) {
             self.status = CpuStatus::Running;
         }
 
