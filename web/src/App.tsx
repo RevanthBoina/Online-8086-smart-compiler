@@ -9,7 +9,7 @@ import { MemoryPanel } from './components/MemoryPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { examples } from './examples';
-import { registerAssemblyLanguage, LANGUAGE_ID } from './assemblyLanguage';
+import { registerAssemblyLanguage, setExecutedMnemonics, LANGUAGE_ID } from './assemblyLanguage';
 import { useCompiler } from './useCompiler';
 import type { Diagnostic } from './engine';
 
@@ -39,6 +39,9 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('8086-theme', theme); } catch { /* storage can be disabled */ }
   }, [theme]);
+  useEffect(() => {
+    if (compiler.engine) setExecutedMnemonics(compiler.engine.supportedMnemonics());
+  }, [compiler.engine]);
   const [selectedExample, setSelectedExample] = useState(examples[0].id);
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);

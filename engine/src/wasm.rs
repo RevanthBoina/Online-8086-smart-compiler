@@ -534,7 +534,7 @@ mod allocation_safety_tests {
         assert_eq!(engine_live_allocations(), 1);
         assert!(unsafe { read_source(ptr, 7) }.is_none());
         assert!(unsafe { read_source(ptr.wrapping_add(1), 7) }.is_none());
-        assert!(unsafe { read_source(1usize as *const u8, 8) }.is_none());
+        assert!(unsafe { read_source(std::ptr::dangling::<u8>(), 8) }.is_none());
         engine_dealloc(ptr, 8);
         engine_dealloc(ptr, 8);
         assert_eq!(engine_live_allocations(), 0);

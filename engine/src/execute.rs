@@ -17,7 +17,6 @@ impl Cpu {
         &mut self,
         instruction: &AssembledInstruction,
     ) -> Result<(), RuntimeFault> {
-        let address = instruction.address;
         let mnemonic = instruction.mnemonic;
 
         match mnemonic {
@@ -81,11 +80,6 @@ impl Cpu {
                 Ok(())
             }
             Mnemonic::Loop | Mnemonic::Loope | Mnemonic::Loopne => self.execute_loop(instruction),
-            _ => Err(RuntimeFault::UnsupportedInstruction {
-                mnemonic,
-                address,
-                location: None,
-            }),
         }
     }
 
