@@ -23,7 +23,7 @@ export default defineConfig({
     ? [['list'], ['json', { outputFile: 'playwright-report/results.json' }]]
     : 'list',
   use: {
-    baseURL: dev ? `${baseURL}/` : `${baseURL}/Online-8086-Smart-Compiler/`,
+    baseURL: dev ? `${baseURL}/` : `${baseURL}/Online-8086-smart-compiler/`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

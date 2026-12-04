@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
  * `VITE_BASE` to override (for example `/` when serving from a domain root);
  * the default matches the real repository slug.
  */
-const base = process.env.VITE_BASE ?? '/Online-8086-Smart-Compiler/';
+const base = process.env.VITE_BASE ?? '/Online-8086-smart-compiler/';
 
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 

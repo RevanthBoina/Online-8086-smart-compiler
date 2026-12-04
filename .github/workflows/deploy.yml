@@ -60,7 +60,7 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
-          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-Smart-Compiler/
+          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-smart-compiler/
           npx playwright test
         env:
           CI: "1"
@@ -71,7 +71,7 @@ jobs:
         run: npm run build
         env:
           # The repository's real Pages project path. Do not rename.
-          VITE_BASE: /Online-8086-Smart-Compiler/
+          VITE_BASE: /Online-8086-smart-compiler/
 
       - name: Check the deployable output
         run: |
@@ -81,7 +81,7 @@ jobs:
           test -f dist/404.html
           test -f dist/engine.wasm
           test -f dist/.nojekyll
-          grep -q '/Online-8086-Smart-Compiler/assets/' dist/compile/index.html
+          grep -q '/Online-8086-smart-compiler/assets/' dist/compile/index.html
           grep -q 'compile/' dist/index.html
 
       - name: Configure GitHub Pages
@@ -112,8 +112,12 @@ jobs:
       - name: Check the live site
         run: |
           set -uo pipefail
+          # The repository (and therefore its Pages project path) is lowercase.
           LOWER="https://revanthboina.github.io/Online-8086-smart-compiler"
-          UPPER="https://revanthboina.github.io/Online-8086-Smart-Compiler"
+          # GitHub Pages project paths are case-sensitive; the brief spells the
+          # repository with capitals, so report what that spelling does instead
+          # of assuming it resolves.
+          MIXED="https://revanthboina.github.io/Online-8086-Smart-Compiler"
           failed=0
 
           check() {
@@ -155,9 +159,9 @@ jobs:
           fi
           rm -f "$wasm"
 
-          # The mixed-case spelling the brief asks for.
+          # Informational: the capitalised spelling is a different Pages path.
           code=$(curl -sSL --retry 3 --retry-all-errors --max-time 60 -o /dev/null \
-            -w '%{http_code} %{url_effective}' "$UPPER/compile/" || echo "000 -")
+            -w '%{http_code} %{url_effective}' "$MIXED/compile/" || echo "000 -")
           echo "mixed-case /compile/: $code"
 
           if [ "$failed" = "1" ]; then

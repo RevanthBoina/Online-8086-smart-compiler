@@ -6,7 +6,7 @@
  * helpers only decide the canonical URL.
  */
 
-/** Directory the app is built for, e.g. `/Online-8086-Smart-Compiler/`. */
+/** Directory the app is built for, e.g. `/Online-8086-smart-compiler/`. */
 export function appBase(): string {
   const base = import.meta.env.BASE_URL || '/';
   return base.endsWith('/') ? base : `${base}/`;

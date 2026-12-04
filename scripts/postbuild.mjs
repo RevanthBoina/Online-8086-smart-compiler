@@ -50,7 +50,7 @@ if (existsSync(compileIndex)) {
 }
 
 // 3. Verify assets ----------------------------------------------------------
-const base = process.env.VITE_BASE ?? '/Online-8086-Smart-Compiler/';
+const base = process.env.VITE_BASE ?? '/Online-8086-smart-compiler/';
 const normalizedBase = base.endsWith('/') ? base : `${base}/`;
 
 function walk(directory) {
