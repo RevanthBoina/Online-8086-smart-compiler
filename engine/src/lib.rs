@@ -1,16 +1,28 @@
 //! Browser-capable 8086 engine.
 //!
-//! This phase implements the lexer, parser, symbol table and two-pass
-//! assembler. CPU execution is not implemented yet.
+//! The crate implements the lexer, parser, symbol table and two-pass
+//! assembler, plus a stepwise interpreter for the assembled instruction IR.
+//! It does not emit machine-code bytes and is independent of the browser UI.
 
 pub mod assembler;
+pub mod cpu;
 pub mod diagnostics;
+pub mod execute;
+pub mod execution;
+pub mod flags;
 pub mod instruction;
 pub mod lexer;
+pub mod memory;
 pub mod parser;
+pub mod registers;
 pub mod symbols;
 
 pub use assembler::{assemble, AssemblyResult, ORIGIN};
+pub use cpu::{Cpu, CpuStatus};
+pub use execution::{ExecutionSession, ExecutionStatus, RuntimeFault, StepRecord, HARD_STEP_LIMIT};
+pub use flags::Flags;
+pub use memory::Memory;
+pub use registers::Registers;
 
 /// Version of the small, stable WebAssembly boundary.
 pub const ABI_VERSION: u32 = 1;
