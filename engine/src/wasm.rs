@@ -29,7 +29,7 @@ use crate::serialize;
 
 thread_local! {
     /// One live buffer per address, so the host can free exactly what it got.
-    static BUFFERS: RefCell<BTreeMap<usize, usize>> = const { RefCell::new(BTreeMap::new()) };
+    static BUFFERS: RefCell<BTreeMap<usize, (usize, usize)>> = const { RefCell::new(BTreeMap::new()) };
     /// Address of the most recent JSON result (header + payload).
     static RESULT: RefCell<usize> = const { RefCell::new(0) };
     /// The active execution session, if any.
@@ -50,8 +50,13 @@ fn allocate(length: usize) -> *mut u8 {
     }
     let mut layout_bytes = vec![0u8; length];
     let pointer = layout_bytes.as_mut_ptr();
+    let capacity = layout_bytes.capacity();
     std::mem::forget(layout_bytes);
-    BUFFERS.with(|buffers| buffers.borrow_mut().insert(pointer as usize, length));
+    BUFFERS.with(|buffers| {
+        buffers
+            .borrow_mut()
+            .insert(pointer as usize, (length, capacity))
+    });
     pointer
 }
 
@@ -59,13 +64,17 @@ fn release(pointer: *mut u8, length: usize) {
     if pointer.is_null() || length == 0 {
         return;
     }
-    let owned = BUFFERS.with(|buffers| buffers.borrow_mut().remove(&(pointer as usize)));
-    if owned.is_some() {
-        // Safety: the pointer came from a `Vec<u8>` with this exact length and
-        // capacity, it was forgotten (not freed) and it is removed from the
-        // live-buffer map, so it cannot be freed twice.
+    let owned = BUFFERS.with(|buffers| {
+        let mut buffers = buffers.borrow_mut();
+        match buffers.get(&(pointer as usize)) {
+            Some(&(actual, _)) if actual == length => buffers.remove(&(pointer as usize)),
+            _ => None,
+        }
+    });
+    if let Some((actual, capacity)) = owned {
+        // Only registered metadata is used to reconstruct the allocation.
         unsafe {
-            drop(Vec::from_raw_parts(pointer, length, length));
+            drop(Vec::from_raw_parts(pointer, actual, capacity));
         }
     }
 }
@@ -106,7 +115,7 @@ fn store_result(payload: String) -> *mut u8 {
 /// Free a result returned by [`store_result`] (`length + header` bytes).
 fn release_export(pointer: usize) {
     let length = BUFFERS.with(|buffers| buffers.borrow().get(&pointer).copied());
-    if let Some(length) = length {
+    if let Some((length, _)) = length {
         release(pointer as *mut u8, length);
     }
 }
@@ -154,7 +163,14 @@ pub extern "C" fn engine_alloc(length: usize) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn engine_dealloc(pointer: *mut u8, length: usize) {
     let previous = RESULT.with(|result| result.borrow().to_owned());
-    if pointer as usize == previous {
+    if pointer as usize == previous
+        && BUFFERS.with(|buffers| {
+            buffers
+                .borrow()
+                .get(&(pointer as usize))
+                .is_some_and(|&(actual, _)| actual == length)
+        })
+    {
         RESULT.with(|result| result.replace(0));
     }
     release(pointer, length);
@@ -167,7 +183,7 @@ pub extern "C" fn engine_reset_allocator() {
         buffers
             .borrow()
             .iter()
-            .map(|(pointer, length)| (*pointer, *length))
+            .map(|(pointer, (length, _))| (*pointer, *length))
             .collect()
     });
     for (pointer, length) in pointers {
@@ -211,7 +227,15 @@ unsafe fn read_source(pointer: *const u8, length: usize) -> Option<String> {
     if length > MAX_SOURCE_BYTES {
         return None;
     }
-    // Safety: the caller guarantees `length` readable bytes at `pointer`.
+    if !BUFFERS.with(|buffers| {
+        buffers
+            .borrow()
+            .get(&(pointer as usize))
+            .is_some_and(|&(actual, _)| actual == length)
+    }) {
+        return None;
+    }
+    // Safety: the registry confirms this exact live allocation.
     let bytes = std::slice::from_raw_parts(pointer, length);
     std::str::from_utf8(bytes).ok().map(|text| text.to_string())
 }
@@ -494,6 +518,38 @@ mod tests {
             assert_eq!(engine_live_allocations(), 1);
         }
         engine_reset_allocator();
+        assert_eq!(engine_live_allocations(), 0);
+    }
+}
+
+#[cfg(test)]
+mod allocation_safety_tests {
+    use super::*;
+
+    #[test]
+    fn rejected_result_deallocation_keeps_ownership_until_replacement() {
+        engine_reset_allocator();
+        let result = engine_session_state();
+        assert_eq!(engine_live_allocations(), 1);
+        engine_dealloc(result, 1);
+        assert_eq!(engine_live_allocations(), 1);
+        let _next = engine_session_state();
+        assert_eq!(engine_live_allocations(), 1);
+        engine_reset_allocator();
+        assert_eq!(engine_live_allocations(), 0);
+    }
+
+    #[test]
+    fn rejects_bad_lengths_and_unknown_pointers_without_freeing() {
+        engine_reset_allocator();
+        let ptr = engine_alloc(8);
+        engine_dealloc(ptr, 7);
+        assert_eq!(engine_live_allocations(), 1);
+        assert!(unsafe { read_source(ptr, 7) }.is_none());
+        assert!(unsafe { read_source(ptr.wrapping_add(1), 7) }.is_none());
+        assert!(unsafe { read_source(std::ptr::dangling::<u8>(), 8) }.is_none());
+        engine_dealloc(ptr, 8);
+        engine_dealloc(ptr, 8);
         assert_eq!(engine_live_allocations(), 0);
     }
 }

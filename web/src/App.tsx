@@ -9,10 +9,9 @@ import { MemoryPanel } from './components/MemoryPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { examples } from './examples';
-import { registerAssemblyLanguage, LANGUAGE_ID } from './assemblyLanguage';
+import { registerAssemblyLanguage, setExecutedMnemonics, LANGUAGE_ID } from './assemblyLanguage';
 import { useCompiler } from './useCompiler';
 import type { Diagnostic } from './engine';
-import { hex } from './format';
 
 /** Convert assembler diagnostics into Monaco markers. */
 function toMarkers(diagnostics: Diagnostic[], monaco: typeof Monaco): Monaco.editor.IMarkerData[] {
@@ -32,10 +31,32 @@ function toMarkers(diagnostics: Diagnostic[], monaco: typeof Monaco): Monaco.edi
 
 export default function App() {
   const compiler = useCompiler();
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try { return localStorage.getItem('8086-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
+  });
+  const [panel, setPanel] = useState<string | null>(null);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('8086-theme', theme); } catch { /* storage can be disabled */ }
+  }, [theme]);
+  useEffect(() => {
+    if (compiler.engine) setExecutedMnemonics(compiler.engine.supportedMnemonics());
+  }, [compiler.engine]);
   const [selectedExample, setSelectedExample] = useState(examples[0].id);
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
   const decorations = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+
+  const setupThemes = (monaco: typeof Monaco) => {
+    monaco.editor.defineTheme('asm-dark', {
+      base: 'vs-dark', inherit: true, rules: [],
+      colors: { 'editor.background': '#111827', 'editor.foreground': '#F5F7FA', 'editorLineNumber.foreground': '#A8B3C7', 'editor.selectionBackground': '#263F69', 'editor.lineHighlightBackground': '#161D2B' },
+    });
+    monaco.editor.defineTheme('asm-light', {
+      base: 'vs', inherit: true, rules: [],
+      colors: { 'editor.background': '#FFFFFF', 'editor.foreground': '#111827', 'editorLineNumber.foreground': '#475569', 'editor.selectionBackground': '#D8E7FC', 'editor.lineHighlightBackground': '#F1F5F9' },
+    });
+  };
 
   const setupEditor: OnMount = (editor, monaco) => {
     editorRef.current = editor;
@@ -109,7 +130,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header connection={compiler.connection} fileName={compiler.fileName} />
+      <Header connection={compiler.connection} fileName={compiler.fileName} theme={theme} onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
 
       {compiler.connection.kind === 'error' ? (
         <div className="engine-alert" role="alert">
@@ -121,6 +142,8 @@ export default function App() {
         </div>
       ) : null}
 
+      <div className="workspace-actions" aria-live="polite"><button className="btn" onClick={() => setPanel(panel ? null : 'CPU')} aria-expanded={panel !== null}> {panel ? 'Close Inspector' : 'Inspector'}</button>
+        {(compiler.diagnostics.some(d => d.severity === 'error') || compiler.runtimeFault || compiler.error) && <button className="btn error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}</div>
       <main className="layout">
         <section className="column editor-column">
           <div className="panel editor-panel">
@@ -150,7 +173,8 @@ export default function App() {
               <Editor
                 value={compiler.source}
                 language={LANGUAGE_ID}
-                theme="vs-dark"
+                theme={theme === 'dark' ? 'asm-dark' : 'asm-light'}
+                beforeMount={setupThemes}
                 onChange={value => compiler.setSource(value ?? '')}
                 onMount={setupEditor}
                 options={{
@@ -176,73 +200,23 @@ export default function App() {
             </div>
           </div>
 
-          <DiagnosticsPanel
-            report={compiler.report}
-            fault={compiler.runtimeFault}
-            busy={compiler.busy}
-            error={compiler.error}
-            onSelect={jumpTo}
-          />
         </section>
-
-        <section className="column state-column">
-          <div className="state-top">
-            <RegisterPanel
-              registers={registers}
-              changed={changedRegisters}
-              ip={compiler.session?.ip ?? 0}
-              ipChanged={ipChanged}
-            />
-            <FlagsPanel flags={compiler.session?.flags ?? null} changed={changedFlags} />
+        {panel && <aside className="inspector" aria-label="Inspector">
+          <div className="inspector-header"><strong>Inspector</strong><button className="btn tiny" onClick={() => setPanel(null)} aria-label="Close inspector">Close</button></div>
+          <nav className="inspector-tabs" aria-label="Inspector views">
+            {['CPU', 'Flags', 'Memory', 'History', 'Output', 'Diagnostics'].map(name => <button key={name} className="btn tiny" aria-pressed={panel === name} onClick={() => setPanel(name)}>{name}</button>)}
+          </nav>
+          <div className="inspector-content">
+            {panel === 'CPU' && <RegisterPanel registers={registers} changed={changedRegisters} ip={compiler.session?.ip ?? 0} ipChanged={ipChanged} />}
+            {panel === 'Flags' && <FlagsPanel flags={compiler.session?.flags ?? null} changed={changedFlags} />}
+            {panel === 'Memory' && <MemoryPanel memory={compiler.memory} memoryAddress={compiler.memoryAddress} changed={compiler.changedAddresses} onNavigate={compiler.goToMemory} onPage={compiler.pageMemory} hasSession={Boolean(compiler.session)} />}
+            {panel === 'History' && <HistoryPanel history={compiler.history} limit={compiler.historyLimit} dropped={compiler.session?.droppedHistory ?? 0} onLimit={compiler.setHistoryLimit} onSelect={jumpTo} status={compiler.session?.status ?? 'no program'} />}
+            {panel === 'Output' && <div className="panel"><div className="panel-heading">Output</div><pre className="panel-body output">{compiler.session?.output || 'No output yet.'}</pre></div>}
+            {panel === 'Diagnostics' && <DiagnosticsPanel report={compiler.report} fault={compiler.runtimeFault} busy={compiler.busy} error={compiler.error} onSelect={jumpTo} />}
           </div>
-
-          <div className="run-summary">
-            <div>
-              <span className="stat-label">Status</span>
-              <strong>{compiler.session?.status ?? 'no program'}</strong>
-            </div>
-            <div>
-              <span className="stat-label">Steps</span>
-              <strong>{compiler.session?.stepCount ?? 0}</strong>
-            </div>
-            <div>
-              <span className="stat-label">IP</span>
-              <strong>{hex(compiler.session?.ip ?? 0)}</strong>
-            </div>
-            <div>
-              <span className="stat-label">History</span>
-              <strong>
-                {compiler.session?.historyLength ?? 0}/{compiler.session?.historyLimit ?? compiler.historyLimit}
-              </strong>
-            </div>
-          </div>
-
-          <MemoryPanel
-            memory={compiler.memory}
-            memoryAddress={compiler.memoryAddress}
-            changed={compiler.changedAddresses}
-            onNavigate={compiler.goToMemory}
-            onPage={compiler.pageMemory}
-            hasSession={Boolean(compiler.session)}
-          />
-
-          <HistoryPanel
-            history={compiler.history}
-            limit={compiler.historyLimit}
-            dropped={compiler.session?.droppedHistory ?? 0}
-            onLimit={compiler.setHistoryLimit}
-            onSelect={jumpTo}
-            status={compiler.session?.status ?? 'no program'}
-          />
-        </section>
+        </aside>}
       </main>
 
-      <footer className="app-footer">
-        <span>
-          8086 Smart Compiler <span className="footer-dot">●</span> Rust assembler and interpreter compiled to WebAssembly
-        </span>
-        <span className="muted">No backend · everything runs in your browser</span>
-      </footer>
     </div>
   );
 }

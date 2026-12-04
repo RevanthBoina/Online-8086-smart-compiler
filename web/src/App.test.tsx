@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { wasmBytes, stubWasmFetch } from '../tests/setup';
+import { stubWasmFetch } from '../tests/setup';
 import { hex } from './format';
 
 /**
@@ -31,6 +31,11 @@ afterEach(() => {
 async function renderCompiler() {
   render(<App />);
   await waitFor(() => expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/));
+}
+
+function openPanel(name: string) {
+  if (!screen.queryByLabelText('Inspector')) fireEvent.click(screen.getByRole('button', { name: 'Inspector' }));
+  fireEvent.click(screen.getByRole('button', { name }));
 }
 
 function register(name: string): string {
@@ -63,7 +68,9 @@ describe('8086 Smart Compiler workspace', () => {
   it('assembles through the real engine and reports success', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('Diagnostics');
+    expect(screen.getByText('Assembly succeeded')).toBeInTheDocument();
     expect(screen.getByText(/5 instructions · 11 bytes of code/)).toBeInTheDocument();
   });
 
@@ -71,6 +78,7 @@ describe('8086 Smart Compiler workspace', () => {
     await renderCompiler();
     fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nSHL AX, 2\n' } });
     fireEvent.click(screen.getByTestId('control-assemble'));
+    fireEvent.click(screen.getByRole('button', { name: /Errors · View diagnostics/ }));
     await waitFor(() => expect(screen.getByTestId('diagnostics')).toBeInTheDocument());
     const list = screen.getByTestId('diagnostics');
     expect(within(list).getByText('E3009')).toBeInTheDocument();
@@ -81,7 +89,8 @@ describe('8086 Smart Compiler workspace', () => {
   it('steps one instruction and updates the register panel', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('CPU');
 
     expect(register('AX')).toBe('0000');
     expect(register('AL')).toBe('00');
@@ -96,15 +105,17 @@ describe('8086 Smart Compiler workspace', () => {
   it('runs the program to completion and shows the halted state', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('CPU');
 
     fireEvent.click(screen.getByTestId('control-run'));
-    await waitFor(() => expect(screen.getAllByText('halted').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText(/halted/).length).toBeGreaterThan(0));
 
     expect(register('AX')).toBe(hex(0x000f));
     expect(register('BX')).toBe(hex(0x000a));
     expect(register('CX')).toBe(hex(0x000f));
     // ADD 5+10 has even parity and no carry/zero/sign/overflow.
+    openPanel('Flags');
     expect(flag('PF')).toBe('1');
     expect(flag('CF')).toBe('0');
     expect(flag('ZF')).toBe('0');
@@ -121,17 +132,49 @@ describe('8086 Smart Compiler workspace', () => {
       target: { value: 'MOV CX, 3\nagain: LOOP again\nHLT\n' },
     });
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('CPU');
 
     fireEvent.click(screen.getByTestId('control-run'));
-    await waitFor(() => expect(screen.getAllByText('halted').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText(/halted/).length).toBeGreaterThan(0));
     expect(register('CX')).toBe('0000');
+  });
+
+  it('pauses and resumes cooperative batches and cancels on reset', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV CX, 0FFFFh\nagain: LOOP again\nHLT\n' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
+    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent(/running · [1-9]/));
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Continue');
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
+    fireEvent.click(screen.getByTestId('control-reset'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Run');
+    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent('ready · 0 steps'));
+  });
+
+  it('cancels scheduled execution when the source changes', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'again: JMP again' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'HLT' } });
+    expect(screen.getByTestId('control-run')).toBeDisabled();
+    expect(screen.getByTestId('control-reset')).toBeDisabled();
+    expect(screen.getByText(/no program/)).toBeInTheDocument();
   });
 
   it('reset restores the initial machine state', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('CPU');
     fireEvent.click(screen.getByTestId('control-run'));
     await waitFor(() => expect(register('AX')).toBe(hex(0x000f)));
 
@@ -139,7 +182,7 @@ describe('8086 Smart Compiler workspace', () => {
     await waitFor(() => expect(register('AX')).toBe('0000'));
     expect(register('CX')).toBe('0000');
     expect(register('IP')).toBe('0000');
-    await waitFor(() => expect(screen.getAllByText('ready').length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText(/ready/).length).toBeGreaterThan(0));
   });
 
   it('shows actual memory bytes and highlights changes', async () => {
@@ -148,7 +191,8 @@ describe('8086 Smart Compiler workspace', () => {
       target: { value: 'value: DW 1234h\nMOV WORD PTR [20h], 0ABCDh\nHLT\n' },
     });
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('Memory');
 
     expect(within(screen.getByTestId('mem-00000')).getByText('34')).toBeInTheDocument();
     expect(within(screen.getByTestId('mem-00001')).getByText('12')).toBeInTheDocument();
@@ -162,7 +206,8 @@ describe('8086 Smart Compiler workspace', () => {
   it('navigates memory ranges', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('Memory');
     fireEvent.click(screen.getByRole('button', { name: /Next/ }));
     await waitFor(() => expect(screen.getByTestId('mem-00080')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /Prev/ }));
@@ -171,16 +216,17 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('surfaces runtime faults with their source line', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nSHL AX, 1\n' } });
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nDIV BL\n' } });
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
 
     fireEvent.click(screen.getByTestId('control-step'));
     fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.click(screen.getByRole('button', { name: /Errors · View diagnostics/ }));
     await waitFor(() => expect(screen.getByTestId('runtime-fault')).toBeInTheDocument());
     const fault = screen.getByTestId('runtime-fault');
-    expect(fault).toHaveTextContent('unsupported-instruction');
-    expect(fault).toHaveTextContent(/SHL/);
+    expect(fault).toHaveTextContent('division-error');
+    expect(fault).toHaveTextContent(/division/);
     expect(within(fault).getByText(/Go to line 2/)).toBeInTheDocument();
     expect(screen.getByTestId('control-step')).toBeDisabled();
   });
@@ -188,7 +234,8 @@ describe('8086 Smart Compiler workspace', () => {
   it('records execution history for each step', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
-    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('History');
     fireEvent.click(screen.getByTestId('control-step'));
     fireEvent.click(screen.getByTestId('control-step'));
     await waitFor(() => expect(screen.getByText('Execution history')).toBeInTheDocument());
@@ -197,6 +244,20 @@ describe('8086 Smart Compiler workspace', () => {
     // header + two executed instructions
     expect(rows.length).toBeGreaterThanOrEqual(3);
     expect(screen.getByText(/AX:0005/)).toBeInTheDocument();
+  });
+
+  it('shows Rust DOS output and termination in the selected panel', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: "MOV DX, OFFSET msg\nMOV AH, 09h\nINT 21h\nMOV AX, 4C00h\nINT 21h\nmsg: DB 'Hello from 8086!$'" } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getByText(/terminated \(exit 0\)/)).toBeInTheDocument());
+    expect(screen.queryByText('Hello from 8086!')).not.toBeInTheDocument();
+    openPanel('Output');
+    expect(screen.getByText('Hello from 8086!')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('control-reset'));
+    expect(screen.queryByText('Hello from 8086!')).not.toBeInTheDocument();
   });
 
   it('loads a different example program', async () => {

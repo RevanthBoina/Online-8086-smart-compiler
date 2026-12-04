@@ -60,9 +60,9 @@ export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props
   }
 
   return (
-    <section className="panel diagnostics-panel" aria-label="Diagnostics and output">
+    <section className="panel diagnostics-panel" aria-label="Diagnostics">
       <div className="panel-heading">
-        <strong>Diagnostics &amp; output</strong>
+        <strong>Diagnostics</strong>
         <span className="tag">{busy ? 'working' : 'idle'}</span>
       </div>
 
@@ -106,17 +106,6 @@ export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props
         </ul>
       ) : null}
 
-      <div className="console" aria-label="Program output console">
-        <p className="console-label">Console</p>
-        {report?.success ? (
-          <p className="mono muted">
-            Assembled {report.program?.instructionCount ?? 0} instructions at entry {hexAddress(report.program?.entry ?? 0)}.
-            This instruction subset performs no I/O, so the console stays empty until interrupts are implemented.
-          </p>
-        ) : (
-          <p className="mono muted">No program output.</p>
-        )}
-      </div>
     </section>
   );
 }

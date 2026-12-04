@@ -41,13 +41,15 @@ test.describe('deployed compiler', () => {
 
     // Assemble, run and read the machine state produced by the Rust engine.
     await page.getByTestId('control-assemble').click();
-    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+    await expect(page.getByTestId('control-step')).toBeEnabled();
 
     await page.getByTestId('control-run').click();
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     await expect(page.getByTestId('reg-AX')).toContainText('000F');
     await expect(page.getByTestId('reg-BX')).toContainText('000A');
     await expect(page.getByTestId('reg-CX')).toContainText('000F');
     await expect(page.getByTestId('reg-IP')).toContainText('000B');
+    await page.getByRole('button', { name: 'Flags', exact: true }).click();
     await expect(page.getByTestId('flag-PF')).toContainText('1');
     await expect(page.getByTestId('control-step')).toBeDisabled();
 
@@ -56,6 +58,7 @@ test.describe('deployed compiler', () => {
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
     await page.getByTestId('control-assemble').click();
     await page.getByTestId('control-step').click();
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
     await expect(page.getByTestId('reg-AX')).toContainText('0005');
   });
 

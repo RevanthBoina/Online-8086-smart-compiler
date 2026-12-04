@@ -13,6 +13,7 @@ export type ExecutionStatus =
   | 'running'
   | 'paused'
   | 'halted'
+  | 'terminated'
   | 'faulted'
   | 'step-limit-reached';
 
@@ -76,6 +77,10 @@ export type RuntimeFault = {
     | 'invalid-instruction-pointer'
     | 'instruction-pointer-in-data'
     | 'unsupported-instruction'
+    | 'division-error'
+    | 'unsupported-interrupt'
+    | 'unsupported-dos-function'
+    | 'unterminated-string'
     | 'invalid-operand'
     | 'invalid-register-write'
     | 'execution-finished'
@@ -115,6 +120,9 @@ export type SessionState = {
   stepCount: number;
   resumable: boolean;
   halted: boolean;
+  terminated: boolean;
+  exitCode: number | null;
+  output: string;
   registers: Registers;
   flags: Flags;
   fault: RuntimeFault | null;
@@ -228,7 +236,9 @@ export class Engine {
 
   /** Assemble source through the Rust assembler and start a fresh session. */
   assemble(source: string): AssemblyReport {
-    const bytes = encoder.encode(source);
+    // A blank line has the same assembly semantics as an empty source while
+    // still providing an exact, nonzero registered allocation to the ABI.
+    const bytes = encoder.encode(source || "\n");
     const pointer = this.exports.engine_alloc(bytes.length || 1);
     if (!pointer) throw new EngineError('runtime', 'The engine could not allocate source memory.');
     try {

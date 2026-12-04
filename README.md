@@ -20,7 +20,7 @@ flag, memory byte and diagnostic on screen comes from the Rust engine.
 | Instruction byte encoding | Not yet — sizes follow an 8086 encoding model |
 | Register file, flags and 1 MiB segmented memory | Implemented |
 | Stepwise interpreter (arithmetic, logic, MOV, jumps, loops) | Implemented subset |
-| Stack, procedure calls, DOS interrupts, shifts/rotates, MUL/DIV | Not yet (explicit runtime faults) |
+| Stack, near calls, shifts/rotates, MUL/DIV, limited DOS interrupts | Implemented |
 | Bounded execution history and step deltas | Implemented |
 | Monaco editor, diagnostics, registers, flags, memory, history UI | Implemented |
 | Browser ↔ Rust boundary | ABI v2 JSON interface over WASM |
@@ -46,10 +46,8 @@ cargo fmt --all -- --check
 cargo test               # Rust unit and integration tests
 ```
 
-`npm run build` succeeds without `engine.wasm`, but the page then reports the
-missing module instead of pretending the engine is connected, and `npm test`
-fails with an explicit "run npm run build:wasm" message. Build WASM first for a
-deployable artifact. `web/public/engine.wasm` is generated and ignored by Git.
+`npm run build` requires `engine.wasm` for a deployable artifact; `npm test`
+also requires the generated module. Build WASM first. `web/public/engine.wasm` is generated and ignored by Git.
 
 ### The browser workspace
 
@@ -309,12 +307,12 @@ Executed subset (everything else the assembler accepts faults at run time):
 - `JMP` (direct near), all `Jcc` variants listed above, `JCXZ`, `LOOP`,
   `LOOPE`, `LOOPNE`.
 
-Deliberately **not** executed yet: shifts/rotates (`SHL`, `SHR`, `SAR`, `ROL`,
-`ROR`, `RCL`, `RCR`), `MUL`, `IMUL`, `DIV`, `IDIV`, `PUSH`, `POP`, `CALL`,
-`RET` and `INT`. They assemble successfully and then produce
-`RuntimeFault::UnsupportedInstruction { mnemonic, address }`, which carries the
-original source line so the UI can point at it. No stack frame or interrupt
-table exists yet, so `SP` starts at `FFFEh` for a later `PUSH` phase.
+- `SHL`/`SAL`, `SHR`, `SAR`, `ROL`, `ROR`, `RCL`, `RCR` use the full 8086 count from `CL` or the literal `1`; a zero count preserves state.
+- One-operand `MUL`, `IMUL`, `DIV`, `IDIV` use the implicit 8086 registers. Division faults on zero or quotient overflow without modifying registers.
+- `PUSH`, `POP`, near `CALL`, and `RET` use `SS:SP`. `PUSH SP` stores the decremented 8086 value; `POP CS` faults explicitly.
+- `INT 21h` supports functions `02h`, `09h`, and `4Ch`. Output and DOS exit code are retained in the session; unsupported vectors/functions and unterminated strings fault. This is not full DOS emulation.
+
+Undefined flags are preserved by shifts/rotates, multiplication and division; defined flags are updated as required. DOS strings are scanned for at most 64 KiB.
 
 Flag rules:
 
@@ -453,10 +451,8 @@ features stay distinguishable.
 - One statement per line; labels require a colon. Labels may share a line with
   their statement.
 - Only ASCII source/string bytes are supported.
-- `POP CS` is accepted because it exists on the 8086, although it is unusual and
-  not portable to later CPUs.
-- The console panel is intentionally empty: the executed subset performs no I/O,
-  so the UI reports "no program output" instead of inventing messages.
+- `POP CS` assembles but faults at runtime; instruction fetch does not model changing CS.
+- DOS compatibility is limited to `INT 21h` functions 02h, 09h and 4Ch.
 - Execution history is a bounded window of recent steps, not an unbounded
   timeline; a UI can show at most `history_limit` records at a time.
 - Playwright is configured and runs in GitHub Actions. In the sandbox used to
@@ -517,13 +513,10 @@ documented JSON fields.
 - **Editor** — Monaco with an `asm8086` language: Monarch tokens, bracket
   config, hover documentation for mnemonics/flags, and completion. Six starter
   programs, Clear and Reset editor actions.
-- **Controls** — Assemble, Step, Run (40 instructions per press), Continue and
-  Reset. Each button is enabled only when the engine can honour it; `Run` after
-  `HLT` is disabled rather than pretending to do something.
-- **Diagnostics** — build summary, code/message/line/column for every
-  diagnostic, click-to-jump, Monaco markers over the offending span, plus a
-  runtime-fault card and a console that states honestly that this instruction
-  subset performs no I/O.
+- **Controls** — Assemble, Run/Pause/Continue, Step and Reset. Continuous execution uses bounded Rust batches and yields to the browser between batches.
+- **Inspector** — open and close a single selected CPU, Flags, Memory, History, Output or Diagnostics view. Error indicators remain visible outside the Inspector.
+- **Themes** — dark blue/black by default, or a locally persisted light blue/white theme.
+- **Diagnostics** — build and source-located runtime diagnostics with click-to-jump and Monaco markers. DOS output is displayed in the Output view.
 - **Registers** — AX/BX/CX/DX with AH/AL… byte halves, SI/DI/BP/SP, the four
   segment registers and IP, in hex with decimal underneath. Changed values (and
   the byte halves of changed words) are highlighted from the engine's own

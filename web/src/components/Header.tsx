@@ -3,6 +3,8 @@ import type { EngineConnection } from '../useCompiler';
 type Props = {
   connection: EngineConnection;
   fileName: string;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
 };
 
 const ENGINE_LABEL: Record<string, string> = {
@@ -12,7 +14,7 @@ const ENGINE_LABEL: Record<string, string> = {
 };
 
 /** Application header: identity, engine status, file name. */
-export function Header({ connection, fileName }: Props) {
+export function Header({ connection, fileName, theme, onToggleTheme }: Props) {
   const tone = connection.kind === 'ready' ? 'ok' : connection.kind === 'error' ? 'bad' : 'wait';
   return (
     <header className="app-header">
@@ -27,6 +29,7 @@ export function Header({ connection, fileName }: Props) {
       </div>
 
       <div className="header-meta">
+        <button className="btn" onClick={onToggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>{theme === 'dark' ? '☀ Light' : '☾ Dark'}</button>
         <div className="file-chip" title="The file currently open in the editor">
           <span className="file-icon" aria-hidden="true">▤</span>
           {fileName}

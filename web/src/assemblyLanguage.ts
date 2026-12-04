@@ -17,13 +17,11 @@ const MNEMONICS = [
   'PUSH', 'POP', 'CALL', 'RET', 'NOP', 'HLT', 'INT',
 ];
 
-/** Mnemonics the interpreter actually executes (see engine_supported_mnemonics). */
-export const EXECUTED_MNEMONICS = [
-  'MOV', 'ADD', 'ADC', 'SUB', 'SBB', 'CMP', 'INC', 'DEC', 'NEG', 'NOT',
-  'AND', 'OR', 'XOR', 'NOP', 'HLT', 'JMP', 'JE', 'JNE', 'JA', 'JBE', 'JC',
-  'JNC', 'JG', 'JGE', 'JL', 'JLE', 'JP', 'JNP', 'JO', 'JNO', 'JS', 'JNS',
-  'JCXZ', 'LOOP', 'LOOPE', 'LOOPNE',
-];
+let executedMnemonics = new Set<string>();
+/** The runtime is authoritative; aliases remain generic assembly suggestions. */
+export function setExecutedMnemonics(mnemonics: string[]) {
+  executedMnemonics = new Set(mnemonics);
+}
 
 const REGISTERS = [
   'AX', 'BX', 'CX', 'DX', 'SI', 'DI', 'BP', 'SP', 'IP',
@@ -167,14 +165,13 @@ export function registerAssemblyLanguage(monaco: typeof Monaco): void {
         startColumn: word.startColumn,
         endColumn: word.endColumn,
       };
-      const executed = new Set(EXECUTED_MNEMONICS);
       const suggestions: Monaco.languages.CompletionItem[] = [
         ...MNEMONICS.map(mnemonic => ({
           label: mnemonic,
           kind: monaco.languages.CompletionItemKind.Keyword,
           insertText: mnemonic,
           range,
-          detail: executed.has(mnemonic) ? 'executed by the interpreter' : 'assembles; not executed yet',
+          detail: executedMnemonics.has(mnemonic) ? 'executed by the interpreter' : '8086 mnemonic',
           documentation: HOVERS[mnemonic],
         })),
         ...REGISTERS.map(register => ({
