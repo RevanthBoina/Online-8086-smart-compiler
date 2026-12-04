@@ -1,17 +1,176 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadEngine } from './engine';
+import { describe, expect, it } from 'vitest';
+import { ABI_VERSION, Engine, EngineError, engineFromBytes, loadEngine } from './engine';
+import { wasmBytes, stubWasmFetch } from '../tests/setup';
 
-afterEach(() => vi.restoreAllMocks());
-describe('WASM loader', () => {
-  it('reports a missing module', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 404 }));
-    await expect(loadEngine()).rejects.toThrow('HTTP 404');
-    vi.unstubAllGlobals();
+async function realEngine(): Promise<Engine> {
+  return engineFromBytes(wasmBytes());
+}
+
+describe('engine module', () => {
+  it('loads the real Rust WebAssembly module', async () => {
+    const instance = await WebAssembly.instantiate(wasmBytes(), {});
+    expect(instance.instance.exports.engine_abi_version).toBeTypeOf('function');
+    expect((instance.instance.exports.engine_abi_version as () => number)()).toBe(ABI_VERSION);
   });
-  it('checks the ABI of the instantiated module', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) }));
-    vi.spyOn(WebAssembly, 'instantiate').mockResolvedValue({ instance: { exports: { engine_abi_version: () => 1 } } } as never);
-    await expect(loadEngine()).resolves.toEqual({ abiVersion: 1 });
-    vi.unstubAllGlobals();
+
+  it('reports a missing module instead of pretending to work', async () => {
+    await expect(loadEngine('http://invalid/engine.wasm')).rejects.toMatchObject({ reason: 'missing' });
+  });
+
+  it('rejects an incompatible ABI', () => {
+    const fake = {
+      exports: { engine_abi_version: () => 1, memory: new WebAssembly.Memory({ initial: 1 }) },
+    } as unknown as WebAssembly.Instance;
+    expect(() => Engine.fromInstance(fake)).toThrow(EngineError);
+    expect(() => Engine.fromInstance(fake)).toThrow(/Unsupported engine ABI v1/);
+  });
+
+  it('rejects a module that is missing exports', () => {
+    const fake = {
+      exports: { engine_abi_version: () => ABI_VERSION, memory: new WebAssembly.Memory({ initial: 1 }) },
+    } as unknown as WebAssembly.Instance;
+    expect(() => Engine.fromInstance(fake)).toThrow(/missing engine_alloc/);
+  });
+
+  it('loads through fetch when the WASM URL resolves', async () => {
+    const engine = await loadEngineWithFetch();
+    expect(engine.abiVersion).toBe(2);
+    expect(engine.memorySize).toBe(0x10_0000);
+    expect(engine.hardStepLimit).toBe(1_000_000);
+  });
+});
+
+async function loadEngineWithFetch(): Promise<Engine> {
+  const original = globalThis.fetch;
+  globalThis.fetch = stubWasmFetch() as unknown as typeof fetch;
+  try {
+    return await loadEngine();
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+describe('engine ABI v2', () => {
+  it('assembles source through the Rust assembler', async () => {
+    const engine = await realEngine();
+    const report = engine.assemble('MOV AX, 5\nMOV BX, 10\nADD AX, BX\nMOV CX, AX\nHLT');
+    expect(report.success).toBe(true);
+    expect(report.program?.instructionCount).toBe(5);
+    expect(report.program?.codeSize).toBe(11);
+    expect(report.program?.instructions[0]).toMatchObject({ address: 0, size: 3, mnemonic: 'MOV', line: 1 });
+    engine.dispose();
+  });
+
+  it('returns real diagnostics with source locations', async () => {
+    const engine = await realEngine();
+    const report = engine.assemble('MOV AX, 1\nSHL AX, 2');
+    expect(report.success).toBe(false);
+    const diagnostic = report.diagnostics[0];
+    expect(diagnostic.code).toBe('E3009');
+    expect(diagnostic.line).toBe(2);
+    expect(diagnostic.column).toBe(9);
+    // A failed assembly leaves no session behind.
+    expect(engine.sessionState()).toMatchObject({ kind: 'no-session' });
+    engine.dispose();
+  });
+
+  it('steps one real instruction at a time', async () => {
+    const engine = await realEngine();
+    engine.assemble('MOV AX, 5\nADD AX, 10\nHLT');
+    const first = engine.step();
+    expect(first.status).toBe('running');
+    expect(first.registers.ax).toBe(5);
+    expect(first.ip).toBe(3);
+    expect(first.lastStep?.mnemonic).toBe('MOV');
+    const second = engine.step();
+    expect(second.registers.ax).toBe(15);
+    expect(second.flags.pf).toBe(true);
+    engine.dispose();
+  });
+
+  it('runs a bounded burst and pauses resumably', async () => {
+    const engine = await realEngine();
+    engine.assemble('again: JMP again');
+    const paused = engine.run(5);
+    expect(paused.status).toBe('paused');
+    expect(paused.resumable).toBe(true);
+    expect(paused.stepCount).toBe(5);
+    const resumed = engine.step();
+    expect(resumed.stepCount).toBe(6);
+    engine.dispose();
+  });
+
+  it('produces the canonical final state from the Rust interpreter', async () => {
+    const engine = await realEngine();
+    engine.assemble('MOV AX, 5\nMOV BX, 10\nADD AX, BX\nMOV CX, AX\nHLT');
+    const state = engine.run(100);
+    expect(state.status).toBe('halted');
+    expect(state.registers.ax).toBe(0x000f);
+    expect(state.registers.bx).toBe(0x000a);
+    expect(state.registers.cx).toBe(0x000f);
+    expect(state.halted).toBe(true);
+    engine.dispose();
+  });
+
+  it('reads actual memory bytes and change records', async () => {
+    const engine = await realEngine();
+    engine.assemble('value: DW 1234h\nMOV WORD PTR [20h], 0ABCDh\nHLT');
+    const window = engine.readMemory(0, 8);
+    expect(window.bytes.slice(0, 2)).toEqual([0x34, 0x12]);
+    const state = engine.step();
+    expect(state.lastStep?.memoryChanges).toEqual([
+      { address: 0x20, before: 0, after: 0xcd },
+      { address: 0x21, before: 0, after: 0xab },
+    ]);
+    expect(engine.readMemory(0, 100_000).length).toBe(4096);
+    engine.dispose();
+  });
+
+  it('propagates runtime faults and unsupported instructions', async () => {
+    const engine = await realEngine();
+    engine.assemble('MOV AX, 1\nSHL AX, 1');
+    const state = engine.run(10);
+    expect(state.status).toBe('faulted');
+    expect(state.fault?.kind).toBe('unsupported-instruction');
+    expect(state.fault?.mnemonic).toBe('SHL');
+    expect(state.fault?.line?.line).toBe(2);
+    expect(state.resumable).toBe(false);
+    engine.dispose();
+  });
+
+  it('resets to a clean execution state', async () => {
+    const engine = await realEngine();
+    engine.assemble('MOV AX, 5\nHLT');
+    engine.run(10);
+    const reset = engine.reset();
+    expect(reset.status).toBe('ready');
+    expect(reset.registers.ax).toBe(0);
+    expect(reset.stepCount).toBe(0);
+    expect(reset.historyLength).toBe(0);
+    engine.dispose();
+  });
+
+  it('keeps history bounded and configurable', async () => {
+    const engine = await realEngine();
+    engine.assemble('again: JMP again');
+    engine.run(20);
+    const trimmed = engine.setHistoryLimit(4);
+    expect(trimmed.historyLimit).toBe(4);
+    const history = engine.history();
+    expect(history?.history.length).toBe(4);
+    expect(history?.droppedHistory).toBeGreaterThanOrEqual(16);
+    engine.dispose();
+  });
+
+  it('does not leak allocations across calls', async () => {
+    const engine = await realEngine();
+    for (let index = 0; index < 25; index += 1) {
+      engine.assemble('MOV AX, 1\nHLT');
+      engine.sessionState();
+      engine.readMemory(0, 16);
+      expect(engine.liveAllocations()).toBeLessThanOrEqual(1);
+    }
+    engine.dispose();
+    expect(engine.liveAllocations()).toBe(0);
   });
 });

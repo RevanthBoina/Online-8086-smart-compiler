@@ -1,2 +1,37 @@
-import { defineConfig } from '@playwright/test';
-export default defineConfig({ testDir: './web/tests', testMatch: '*.spec.ts', use: { baseURL: 'http://127.0.0.1:4173' }, webServer: { command: 'npm run dev -- --port 4173', url: 'http://127.0.0.1:4173', reuseExistingServer: !process.env.CI } });
+import { defineConfig, devices } from '@playwright/test';
+
+/**
+ * End-to-end checks.
+ *
+ * The suite runs against the *production* bundle served by `vite preview`, so
+ * the GitHub Pages base path, the `/compile` entry point and the WASM fetch all
+ * behave exactly as they will once deployed. Set `E2E_TARGET=built` (the
+ * default in CI) to build first; `E2E_TARGET=dev` runs against `vite dev`.
+ */
+const PORT = Number(process.env.E2E_PORT ?? 4173);
+const baseURL = `http://127.0.0.1:${PORT}`;
+const dev = process.env.E2E_TARGET === 'dev';
+
+export default defineConfig({
+  testDir: './web/tests',
+  testMatch: '*.spec.ts',
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
+  fullyParallel: false,
+  retries: process.env.CI ? 1 : 0,
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  use: {
+    baseURL: dev ? baseURL : `${baseURL}/Online-8086-Smart-Compiler`,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: {
+    command: dev
+      ? `npx vite --host 127.0.0.1 --port ${PORT} --strictPort`
+      : `npm run build && npx vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+    url: baseURL,
+    reuseExistingServer: !process.env.CI,
+    timeout: 180_000,
+  },
+});

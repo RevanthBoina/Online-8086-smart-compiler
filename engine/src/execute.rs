@@ -8,7 +8,7 @@
 //! rather than being silently skipped.
 
 use crate::cpu::{Cpu, CpuStatus};
-use crate::execution::RuntimeFault;
+use crate::faults::RuntimeFault;
 use crate::flags::Flags;
 use crate::instruction::{AssembledInstruction, Mnemonic, Register, ResolvedOperand, Size};
 
@@ -67,7 +67,11 @@ impl Cpu {
                 Ok(())
             }
             Mnemonic::Loop | Mnemonic::Loope | Mnemonic::Loopne => self.execute_loop(instruction),
-            _ => Err(RuntimeFault::UnsupportedInstruction { mnemonic, address }),
+            _ => Err(RuntimeFault::UnsupportedInstruction {
+                mnemonic,
+                address,
+                location: None,
+            }),
         }
     }
 
@@ -84,6 +88,7 @@ impl Cpu {
         if let ResolvedOperand::Register(Register::Cs) = destination {
             return Err(RuntimeFault::InvalidRegisterWrite {
                 register: Register::Cs,
+                location: None,
             });
         }
         if destination.size() != source.size() {
@@ -156,7 +161,13 @@ impl Cpu {
                 self.flags.set_logic(result, width);
                 self.write_operand(destination, result, address)?;
             }
-            _ => return Err(RuntimeFault::UnsupportedInstruction { mnemonic, address }),
+            _ => {
+                return Err(RuntimeFault::UnsupportedInstruction {
+                    mnemonic,
+                    address,
+                    location: None,
+                })
+            }
         }
 
         self.advance(instruction.size);
@@ -177,6 +188,7 @@ impl Cpu {
                 return Err(RuntimeFault::UnsupportedInstruction {
                     mnemonic: instruction.mnemonic,
                     address,
+                    location: None,
                 })
             }
         };
@@ -206,7 +218,13 @@ impl Cpu {
                 // NOT is the one logical operation that does not touch flags.
                 self.write_operand(operand, !value, address)?;
             }
-            mnemonic => return Err(RuntimeFault::UnsupportedInstruction { mnemonic, address }),
+            mnemonic => {
+                return Err(RuntimeFault::UnsupportedInstruction {
+                    mnemonic,
+                    address,
+                    location: None,
+                })
+            }
         }
         self.advance(instruction.size);
         Ok(())
@@ -221,6 +239,7 @@ impl Cpu {
             _ => Err(RuntimeFault::UnsupportedInstruction {
                 mnemonic: Mnemonic::Jmp,
                 address: instruction.address,
+                location: None,
             }),
         }
     }
@@ -322,6 +341,7 @@ impl Cpu {
                 if *register == Register::Cs {
                     return Err(RuntimeFault::InvalidRegisterWrite {
                         register: Register::Cs,
+                        location: None,
                     });
                 }
                 self.registers.write(*register, value);

@@ -1,7 +1,8 @@
 use assembly_engine::assemble;
-use assembly_engine::execution::{ExecutionSession, ExecutionStatus, RuntimeFault};
+use assembly_engine::execution::{ExecutionSession, ExecutionStatus};
 use assembly_engine::instruction::{AssembledProgram, Mnemonic, Register, ResolvedOperand};
 use assembly_engine::CpuStatus;
+use assembly_engine::{FaultLocation, RuntimeFault, HARD_STEP_LIMIT};
 
 fn program(source: &str) -> AssembledProgram {
     let result = assemble(source);
@@ -384,6 +385,7 @@ fn unsupported_instructions_fault_explicitly() {
         Err(RuntimeFault::UnsupportedInstruction {
             mnemonic: Mnemonic::Shl,
             address: 0,
+            location: Some(FaultLocation::new(1, 1, 9)),
         })
     );
     assert_eq!(session.status(), ExecutionStatus::Faulted);
@@ -392,6 +394,7 @@ fn unsupported_instructions_fault_explicitly() {
         Some(&RuntimeFault::UnsupportedInstruction {
             mnemonic: Mnemonic::Shl,
             address: 0,
+            location: Some(FaultLocation::new(1, 1, 9)),
         })
     );
     // A faulted session remains safe and reports the same fault again.
@@ -417,24 +420,116 @@ fn jumps_into_data_or_invalid_offsets_fault() {
     assert_eq!(invalid.run(10), ExecutionStatus::Faulted);
     assert_eq!(
         invalid.fault(),
-        Some(&RuntimeFault::InvalidInstructionPointer { ip: 0x0100 })
+        Some(&RuntimeFault::InvalidInstructionPointer {
+            ip: 0x0100,
+            location: None,
+        })
     );
 }
 
 #[test]
-fn step_budget_and_halt_are_enforced() {
+fn bounded_runs_pause_and_stay_resumable() {
     let mut session = start("again: JMP again");
-    assert_eq!(session.run(5), ExecutionStatus::StepLimitReached);
+    assert_eq!(session.run(5), ExecutionStatus::Paused);
     assert_eq!(session.step_count(), 5);
-    assert_eq!(session.step(), Err(RuntimeFault::ExecutionFinished));
+    assert!(session.status().is_resumable());
+
+    // A bounded run does not end the session: stepping continues from the IP.
+    let record = session.step().expect("step resumes a paused session");
+    assert_eq!(record.address, 0);
+    assert_eq!(session.step_count(), 6);
+
+    // And so does another bounded run.
+    assert_eq!(session.run(2), ExecutionStatus::Paused);
+    assert_eq!(session.step_count(), 8);
 
     let mut empty = start("HLT");
-    assert_eq!(empty.run(0), ExecutionStatus::StepLimitReached);
+    assert_eq!(empty.run(0), ExecutionStatus::Paused);
     assert_eq!(empty.step_count(), 0);
+    assert_eq!(empty.step().unwrap().instruction.mnemonic, Mnemonic::Hlt);
 
     let mut halted_session = start("HLT");
     assert_eq!(halted_session.run(1), ExecutionStatus::Halted);
     assert_eq!(halted_session.step(), Err(RuntimeFault::ExecutionFinished));
+    // HLT is terminal: running again keeps reporting Halted.
+    assert_eq!(halted_session.run(10), ExecutionStatus::Halted);
+    assert_eq!(halted_session.step_count(), 1);
+}
+
+#[test]
+fn the_hard_limit_is_independent_of_the_caller_budget() {
+    let mut session = start("again: JMP again");
+    assert_eq!(session.run(1_500_000), ExecutionStatus::StepLimitReached);
+    assert_eq!(session.step_count(), u64::from(HARD_STEP_LIMIT));
+    assert_eq!(session.step(), Err(RuntimeFault::StepLimitExceeded));
+    assert!(!session.status().is_resumable());
+}
+
+#[test]
+fn reset_creates_a_fresh_session() {
+    let mut session = start("MOV AX, 5\nHLT");
+    session.run(1_000);
+    assert_eq!(session.registers().ax, 5);
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+
+    session.reset();
+    assert_eq!(session.status(), ExecutionStatus::Ready);
+    assert_eq!(session.registers().ax, 0);
+    assert_eq!(session.ip(), 0);
+    assert_eq!(session.step_count(), 0);
+    assert!(session.history().is_empty());
+    assert!(session.fault().is_none());
+
+    assert_eq!(session.run(1_000), ExecutionStatus::Halted);
+    assert_eq!(session.registers().ax, 5);
+}
+
+#[test]
+fn history_is_bounded_and_counts_dropped_records() {
+    let program = program("again: JMP again");
+    let mut session = ExecutionSession::with_history_limit(program, 4);
+    session.run(10);
+    assert_eq!(session.history_limit(), 4);
+    assert_eq!(session.history_len(), 4);
+    assert_eq!(session.dropped_history(), 6);
+    // The retained window is the most recent instructions.
+    let addresses: Vec<u16> = session
+        .history()
+        .iter()
+        .map(|record| record.address)
+        .collect();
+    assert_eq!(addresses, vec![0, 0, 0, 0]);
+}
+
+#[test]
+fn step_records_expose_register_and_flag_deltas() {
+    let mut session = start("MOV AX, 0FFFFh\nADD AX, 1\nHLT");
+    session.step().unwrap();
+    let record = session.step().unwrap();
+    assert_eq!(record.register_changes().len(), 1);
+    assert_eq!(record.register_changes()[0].register, "AX");
+    assert_eq!(record.register_changes()[0].before, 0xFFFF);
+    assert_eq!(record.register_changes()[0].after, 0);
+    let flags: Vec<&str> = record
+        .flag_changes()
+        .iter()
+        .map(|change| change.flag)
+        .collect();
+    assert!(flags.contains(&"CF"));
+    assert!(flags.contains(&"ZF"));
+}
+
+#[test]
+fn runtime_faults_carry_source_locations() {
+    let mut session = start("MOV AX, 1\nSHL AX, 1");
+    let fault = session.step().and_then(|_| session.step()).unwrap_err();
+    assert_eq!(fault.location(), Some(FaultLocation::new(2, 1, 9)));
+    let mut again = start("MOV AX, 1\nSHL AX, 1");
+    again.run(10);
+    assert_eq!(
+        again.fault().and_then(|fault| fault.location()),
+        Some(FaultLocation::new(2, 1, 9))
+    );
 }
 
 #[test]
@@ -446,6 +541,7 @@ fn writing_cs_is_rejected_even_if_a_program_is_constructed_manually() {
         session.step(),
         Err(RuntimeFault::InvalidRegisterWrite {
             register: Register::Cs,
+            location: Some(FaultLocation::new(1, 1, 9)),
         })
     );
     assert_eq!(session.status(), ExecutionStatus::Faulted);

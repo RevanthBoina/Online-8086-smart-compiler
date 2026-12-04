@@ -4,98 +4,79 @@
 //! a step budget, captures a [`StepRecord`] for every executed instruction, and
 //! turns faults into ordinary values instead of panicking.
 //!
+//! Two limits are deliberately distinct:
+//!
+//! * A **bounded run** (`run(max_steps)`) is a caller request. When the budget
+//!   is spent the session reports [`ExecutionStatus::Paused`] and stays fully
+//!   resumable — `step()` and `continue_running()` pick up at the current `IP`.
+//! * The **hard session limit** ([`HARD_STEP_LIMIT`]) is a safety net against
+//!   runaway programs. Reaching it reports [`ExecutionStatus::StepLimitReached`]
+//!   and ends the session.
+//!
 //! [`AssembledProgram`]: crate::instruction::AssembledProgram
 
-use std::fmt;
+use std::collections::VecDeque;
 
 use crate::cpu::{Cpu, CpuStatus};
+use crate::faults::RuntimeFault;
+
+pub use crate::faults::RuntimeFault as Fault;
 use crate::flags::Flags;
-use crate::instruction::{AssembledInstruction, AssembledProgram, Mnemonic, Register};
+use crate::instruction::{AssembledInstruction, AssembledProgram};
 use crate::memory::{Memory, MemoryChange};
 use crate::registers::Registers;
 
 /// Upper bound on one [`ExecutionSession`], independent of caller budgets.
 pub const HARD_STEP_LIMIT: u32 = 1_000_000;
 
+/// Default number of [`StepRecord`]s a session keeps available.
+pub const DEFAULT_HISTORY_LIMIT: usize = 256;
+
 /// High-level state of an execution session.
+///
+/// `Paused` means "no instruction executed yet, or a bounded run finished its
+/// request"; it is always resumable. `Halted`, `Faulted` and
+/// `StepLimitReached` are terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecutionStatus {
-    /// No instruction has been executed yet.
+    /// No instruction has executed yet.
     Ready,
     /// At least one instruction has executed and the program can continue.
     Running,
+    /// A bounded run stopped because its requested step count was executed.
+    /// The session is resumable.
+    Paused,
     /// A HLT instruction stopped execution.
     Halted,
     /// Execution stopped because of a runtime fault.
     Faulted,
-    /// The requested step budget or the hard session limit was exhausted.
+    /// The reserved hard session limit was reached.
     StepLimitReached,
 }
 
-/// A recoverable execution failure.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RuntimeFault {
-    /// `IP` does not point at the start of any assembled instruction.
-    InvalidInstructionPointer { ip: u16 },
-    /// `IP` points into a data declaration rather than code.
-    InstructionPointerInData { ip: u16 },
-    /// The assembler accepts this instruction, but the interpreter does not
-    /// implement its runtime semantics yet.
-    UnsupportedInstruction { mnemonic: Mnemonic, address: u16 },
-    /// A defensive check rejected an operand that the assembler should not
-    /// have produced.
-    InvalidOperand { address: u16, message: String },
-    /// MOV/other register writes must not modify CS.
-    InvalidRegisterWrite { register: Register },
-    /// The session is already halted or faulted.
-    ExecutionFinished,
-    /// The session reached its reserved hard step limit.
-    StepLimitExceeded,
-}
-
-impl RuntimeFault {
-    pub(crate) fn invalid_operand(address: u16, message: impl Into<String>) -> Self {
-        Self::InvalidOperand {
-            address,
-            message: message.into(),
-        }
+impl ExecutionStatus {
+    /// True when the session cannot make progress any more.
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Halted | Self::Faulted | Self::StepLimitReached)
     }
-}
 
-impl fmt::Display for RuntimeFault {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// True when another instruction can be executed.
+    pub const fn is_resumable(self) -> bool {
+        matches!(self, Self::Ready | Self::Running | Self::Paused)
+    }
+
+    /// Stable machine-readable name used by the JSON boundary.
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::InvalidInstructionPointer { ip } => {
-                write!(formatter, "no instruction at offset {ip:#06X}")
-            }
-            Self::InstructionPointerInData { ip } => {
-                write!(formatter, "instruction pointer {ip:#06X} points into data")
-            }
-            Self::UnsupportedInstruction { mnemonic, address } => write!(
-                formatter,
-                "{} at offset {address:#06X} is not executed by this interpreter yet",
-                mnemonic.as_str()
-            ),
-            Self::InvalidOperand { address, message } => {
-                write!(
-                    formatter,
-                    "invalid operand at offset {address:#06X}: {message}"
-                )
-            }
-            Self::InvalidRegisterWrite { register } => {
-                write!(
-                    formatter,
-                    "{} cannot be written by this instruction",
-                    register.name()
-                )
-            }
-            Self::ExecutionFinished => formatter.write_str("the execution session has finished"),
-            Self::StepLimitExceeded => formatter.write_str("the execution step limit was reached"),
+            Self::Ready => "ready",
+            Self::Running => "running",
+            Self::Paused => "paused",
+            Self::Halted => "halted",
+            Self::Faulted => "faulted",
+            Self::StepLimitReached => "step-limit-reached",
         }
     }
 }
-
-impl std::error::Error for RuntimeFault {}
 
 /// Everything observable about one executed instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,21 +94,101 @@ pub struct StepRecord {
     pub memory_changes: Vec<MemoryChange>,
 }
 
-/// A CPU plus session status, step budget and execution history.
+/// Registers whose value differs between two snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegisterChange {
+    pub register: &'static str,
+    pub before: u16,
+    pub after: u16,
+}
+
+/// Flags whose value differs between two snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlagChange {
+    pub flag: &'static str,
+    pub before: bool,
+    pub after: bool,
+}
+
+impl StepRecord {
+    /// Register-level differences, in a stable order, always covering the
+    /// 16-bit parents of any changed byte register.
+    pub fn register_changes(&self) -> Vec<RegisterChange> {
+        let pairs: [(&'static str, u16, u16); 12] = [
+            ("AX", self.registers_before.ax, self.registers_after.ax),
+            ("BX", self.registers_before.bx, self.registers_after.bx),
+            ("CX", self.registers_before.cx, self.registers_after.cx),
+            ("DX", self.registers_before.dx, self.registers_after.dx),
+            ("SI", self.registers_before.si, self.registers_after.si),
+            ("DI", self.registers_before.di, self.registers_after.di),
+            ("BP", self.registers_before.bp, self.registers_after.bp),
+            ("SP", self.registers_before.sp, self.registers_after.sp),
+            ("CS", self.registers_before.cs, self.registers_after.cs),
+            ("DS", self.registers_before.ds, self.registers_after.ds),
+            ("ES", self.registers_before.es, self.registers_after.es),
+            ("SS", self.registers_before.ss, self.registers_after.ss),
+        ];
+        pairs
+            .iter()
+            .filter(|(_, before, after)| before != after)
+            .map(|(register, before, after)| RegisterChange {
+                register,
+                before: *before,
+                after: *after,
+            })
+            .collect()
+    }
+
+    /// Flag-level differences, in CF/PF/AF/ZF/SF/OF order.
+    pub fn flag_changes(&self) -> Vec<FlagChange> {
+        let pairs: [(&'static str, bool, bool); 6] = [
+            ("CF", self.flags_before.carry, self.flags_after.carry),
+            ("PF", self.flags_before.parity, self.flags_after.parity),
+            (
+                "AF",
+                self.flags_before.auxiliary,
+                self.flags_after.auxiliary,
+            ),
+            ("ZF", self.flags_before.zero, self.flags_after.zero),
+            ("SF", self.flags_before.sign, self.flags_after.sign),
+            ("OF", self.flags_before.overflow, self.flags_after.overflow),
+        ];
+        pairs
+            .iter()
+            .filter(|(_, before, after)| before != after)
+            .map(|(flag, before, after)| FlagChange {
+                flag,
+                before: *before,
+                after: *after,
+            })
+            .collect()
+    }
+}
+
+/// A CPU plus session status, step budget and bounded execution history.
 pub struct ExecutionSession {
     cpu: Cpu,
     status: ExecutionStatus,
     fault: Option<RuntimeFault>,
-    history: Vec<StepRecord>,
+    history: VecDeque<StepRecord>,
+    history_limit: usize,
+    dropped_history: u64,
 }
 
 impl ExecutionSession {
     pub fn new(program: AssembledProgram) -> Self {
+        Self::with_history_limit(program, DEFAULT_HISTORY_LIMIT)
+    }
+
+    /// Create a session that retains at most `history_limit` step records.
+    pub fn with_history_limit(program: AssembledProgram, history_limit: usize) -> Self {
         Self {
             cpu: Cpu::new(program),
             status: ExecutionStatus::Ready,
             fault: None,
-            history: Vec::new(),
+            history: VecDeque::new(),
+            history_limit: history_limit.max(1),
+            dropped_history: 0,
         }
     }
 
@@ -163,23 +224,51 @@ impl ExecutionSession {
         self.cpu.step_count
     }
 
-    pub fn history(&self) -> &[StepRecord] {
-        &self.history
+    /// Retained step records, oldest first. Bounded by the history limit.
+    pub fn history(&self) -> Vec<&StepRecord> {
+        self.history.iter().collect()
+    }
+
+    /// The most recent retained step record.
+    pub fn last_record(&self) -> Option<&StepRecord> {
+        self.history.back()
+    }
+
+    /// Number of retained records.
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    /// Configured retention limit.
+    pub fn history_limit(&self) -> usize {
+        self.history_limit
+    }
+
+    /// Change the retention limit, discarding the oldest records if needed.
+    pub fn set_history_limit(&mut self, limit: usize) {
+        self.history_limit = limit.max(1);
+        while self.history.len() > self.history_limit {
+            self.history.pop_front();
+            self.dropped_history += 1;
+        }
+    }
+
+    /// How many records were dropped from the front of the history buffer.
+    pub fn dropped_history(&self) -> u64 {
+        self.dropped_history
     }
 
     /// Execute exactly one instruction.
     pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
-        match self.status {
-            ExecutionStatus::Halted | ExecutionStatus::StepLimitReached => {
-                return Err(RuntimeFault::ExecutionFinished)
-            }
-            ExecutionStatus::Faulted => {
-                return Err(self
+        if self.status.is_terminal() {
+            return Err(match self.status {
+                ExecutionStatus::Faulted => self
                     .fault
                     .clone()
-                    .unwrap_or(RuntimeFault::ExecutionFinished))
-            }
-            ExecutionStatus::Ready | ExecutionStatus::Running => {}
+                    .unwrap_or(RuntimeFault::ExecutionFinished),
+                ExecutionStatus::StepLimitReached => RuntimeFault::StepLimitExceeded,
+                _ => RuntimeFault::ExecutionFinished,
+            });
         }
         if self.cpu.step_count >= u64::from(HARD_STEP_LIMIT) {
             self.status = ExecutionStatus::StepLimitReached;
@@ -190,13 +279,14 @@ impl ExecutionSession {
             Ok(record) => {
                 self.status = match self.cpu.status {
                     CpuStatus::Halted => ExecutionStatus::Halted,
-                    CpuStatus::Ready | CpuStatus::Running => ExecutionStatus::Running,
                     CpuStatus::Faulted => ExecutionStatus::Faulted,
+                    CpuStatus::Ready | CpuStatus::Running => ExecutionStatus::Running,
                 };
-                self.history.push(record.clone());
+                self.push_history(record.clone());
                 Ok(record)
             }
             Err(fault) => {
+                let fault = fault.with_location(self.cpu.fault_location());
                 self.status = ExecutionStatus::Faulted;
                 self.fault = Some(fault.clone());
                 Err(fault)
@@ -204,25 +294,34 @@ impl ExecutionSession {
         }
     }
 
-    /// Run until HLT, a fault, the hard limit, or `max_steps` more instructions.
+    fn push_history(&mut self, record: StepRecord) {
+        if self.history.len() == self.history_limit {
+            self.history.pop_front();
+            self.dropped_history += 1;
+        }
+        self.history.push_back(record);
+    }
+
+    /// Run at most `max_steps` instructions.
+    ///
+    /// Stops early on HLT, a fault or the hard limit. When the caller's budget
+    /// is exhausted first, the session becomes [`ExecutionStatus::Paused`] and
+    /// remains resumable.
     pub fn run(&mut self, max_steps: u32) -> ExecutionStatus {
-        if matches!(
-            self.status,
-            ExecutionStatus::Halted | ExecutionStatus::Faulted | ExecutionStatus::StepLimitReached
-        ) {
+        if self.status.is_terminal() {
+            return self.status;
+        }
+        let budget = u64::from(max_steps.min(HARD_STEP_LIMIT));
+        if budget == 0 {
+            self.status = ExecutionStatus::Paused;
             return self.status;
         }
 
-        let budget = u64::from(max_steps.min(HARD_STEP_LIMIT));
         let end = self
             .cpu
             .step_count
             .saturating_add(budget)
             .min(u64::from(HARD_STEP_LIMIT));
-        if budget == 0 {
-            self.status = ExecutionStatus::StepLimitReached;
-            return self.status;
-        }
 
         while self.cpu.step_count < end {
             match self.step() {
@@ -239,9 +338,39 @@ impl ExecutionSession {
             }
         }
 
-        if self.status == ExecutionStatus::Running || self.status == ExecutionStatus::Ready {
-            self.status = ExecutionStatus::StepLimitReached;
+        // The request's budget is spent but the program has not finished.
+        if self.status.is_resumable() {
+            self.status = if self.cpu.step_count >= u64::from(HARD_STEP_LIMIT) {
+                ExecutionStatus::StepLimitReached
+            } else {
+                ExecutionStatus::Paused
+            };
         }
         self.status
+    }
+
+    /// Resume an interrupted run until HLT, a fault or the hard limit.
+    pub fn continue_running(&mut self) -> ExecutionStatus {
+        self.run(HARD_STEP_LIMIT)
+    }
+
+    /// Convenience wrapper: assemble-free reset by replacing the program.
+    pub fn reset(&mut self) {
+        let program = self.cpu.program().clone();
+        let limit = self.history_limit;
+        *self = Self::with_history_limit(program, limit);
+    }
+}
+
+impl std::fmt::Debug for ExecutionSession {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ExecutionSession")
+            .field("status", &self.status)
+            .field("ip", &self.cpu.ip)
+            .field("step_count", &self.cpu.step_count)
+            .field("history_len", &self.history.len())
+            .field("fault", &self.fault)
+            .finish()
     }
 }

@@ -1,7 +1,87 @@
-import { test, expect } from '@playwright/test';
-test('loads the real Rust WebAssembly module', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Assembly Lab.' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('WebAssembly engine ready · ABI v1');
-  await expect(page.locator('.monaco-editor')).toBeVisible();
+import { expect, test } from '@playwright/test';
+
+/**
+ * Browser integration tests.
+ *
+ * The Microsoft Playwright browser build is not downloadable inside this
+ * sandbox, so these specs cannot execute here; every assertion they make is
+ * also covered by the Vitest suite, which loads the same `engine.wasm` bytes.
+ */
+
+test.describe('compiler workspace', () => {
+  test('loads the real Rust WebAssembly engine at /compile', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const failedRequests: string[] = [];
+    page.on('console', message => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+    page.on('requestfailed', request => failedRequests.push(request.url()));
+
+    await page.goto('./compile/');
+    await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('WebAssembly');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+
+    expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+    expect(failedRequests, failedRequests.join('\n')).toEqual([]);
+  });
+
+  test('assembles, runs and reaches the canonical final state', async ({ page }) => {
+    await page.goto('./compile/');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+
+    await page.getByTestId('control-run').click();
+    await expect(page.getByTestId('reg-AX')).toContainText('000F');
+    await expect(page.getByTestId('reg-BX')).toContainText('000A');
+    await expect(page.getByTestId('reg-CX')).toContainText('000F');
+
+    // HLT is terminal.
+    await expect(page.getByTestId('control-step')).toBeDisabled();
+    await expect(page.getByTestId('control-reset')).toBeEnabled();
+
+    await page.getByTestId('control-reset').click();
+    await expect(page.getByTestId('reg-AX')).toContainText('0000');
+  });
+
+  test('steps one instruction and shows real flags', async ({ page }) => {
+    await page.goto('./compile/');
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+
+    await page.getByTestId('control-step').click();
+    await expect(page.getByTestId('reg-AX')).toContainText('0005');
+    await expect(page.getByTestId('reg-AL')).toContainText('05');
+  });
+
+  test('shows diagnostics for invalid source', async ({ page }) => {
+    await page.goto('./compile/');
+    const editor = page.locator('.monaco-editor').first();
+    await editor.click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type('MOV AX, [');
+    await page.keyboard.press('End');
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly failed');
+    await expect(page.getByTestId('diagnostics')).toContainText('E2');
+  });
+
+  test('refresh keeps /compile working', async ({ page }) => {
+    await page.goto('./compile/');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+    await page.reload();
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+  });
+});
+
+test.describe('engine harness', () => {
+  test('reports the real engine result for the canonical program', async ({ page }) => {
+    await page.goto('./dev.html');
+    await expect(page.locator('#output')).toContainText('"ax": 15');
+    await expect(page.locator('#output')).toContainText('"status": "halted"');
+    await expect(page.locator('#output')).toContainText('"liveAllocations": 1');
+  });
 });

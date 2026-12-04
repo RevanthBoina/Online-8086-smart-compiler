@@ -1,15 +1,16 @@
 {
-  "name": "assembly-lab",
+  "name": "8086-smart-compiler",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/postbuild.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "build:wasm": "node scripts/build-wasm.mjs",
     "test": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "preview:dist": "vite preview --host 0.0.0.0 --port 4173"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
@@ -22,6 +23,7 @@
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.2.0",
+    "@types/node": "^22.20.7",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
