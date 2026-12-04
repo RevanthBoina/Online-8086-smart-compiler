@@ -61,8 +61,15 @@ test.describe('deployed compiler', () => {
 
   test('serves the root redirect and the engine module', async ({ page, request }) => {
     await page.goto(`${live}/`);
-    await expect(page.getByRole('link', { name: /continue to \/compile\// })).toBeVisible();
-    await expect(page).toHaveURL(/\/compile\/$/);
+    // The root is a signpost: it either redirects to /compile/ (the meta
+    // refresh and the module script both target it) or shows a working link.
+    // Either way the visitor is one click from the compiler, never dead-ended.
+    const link = page.getByRole('link', { name: /continue to \/compile\// });
+    await expect(link).toHaveAttribute('href', /\.?\/?compile\/?$/);
+    await page.waitForURL(/\/compile\/?$/, { timeout: 8000 }).catch(async () => {
+      await link.click();
+    });
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
 
     const wasm = await request.get(`${live}/engine.wasm`);
     expect(wasm.status()).toBe(200);

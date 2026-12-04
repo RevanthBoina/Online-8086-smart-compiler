@@ -6,6 +6,8 @@
     <title>8086 Smart Compiler</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141a15'/%3E%3Ctext x='16' y='22' font-family='monospace' font-size='14' fill='%23b7ef75' text-anchor='middle'%3E86%3C/text%3E%3C/svg%3E" />
     <meta name="description" content="Browser-based 8086 assembler and CPU simulator built on a Rust engine compiled to WebAssembly." />
+    <!-- Static fallback first, so the root works even without JavaScript. -->
+    <meta http-equiv="refresh" content="0; url=./compile/" />
     <script type="module" src="./web/redirect.ts"></script>
   </head>
   <body>
@@ -13,7 +15,7 @@
       <div style="text-align:center">
         <h1 style="letter-spacing:-0.03em">8086 Smart Compiler</h1>
         <p style="color:#8c9a8d">
-          Opening the compiler… If nothing happens,
+          Opening the compiler at <span style="color:#b7ef75">/compile/</span>… If nothing happens,
           <a href="./compile/" style="color:#b7ef75">continue to /compile/</a>.
         </p>
       </div>
