@@ -130,3 +130,24 @@ test('recovers a fault by editing at the retained checkpoint', async ({ page }) 
   await page.getByTestId('control-back').click();
   await expect(page.getByText(/paused/)).toBeVisible();
 });
+
+test('rewinds real memory changes and changes speed while running', async ({ page }) => {
+  const source = 'MOV AX, 1234h\nMOV WORD PTR [20h], AX\nagain: JMP again';
+  await page.goto(`./compile/?src=${encodeURIComponent(source)}`);
+  await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+  await page.getByTestId('control-assemble').click();
+  await page.getByTestId('control-step').click();
+  await page.getByTestId('control-step').click();
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+  await page.getByRole('button', { name: 'Memory', exact: true }).click();
+  await expect(page.getByTestId('mem-00020')).toContainText('34');
+  await page.getByTestId('control-back').click();
+  await expect(page.getByTestId('mem-00020')).toContainText('00');
+  await page.getByTestId('control-run').click();
+  await page.getByLabel('Execution speed').focus();
+  await page.getByLabel('Execution speed').press('End');
+  await expect(page.getByLabel('Execution speed')).toHaveAttribute('aria-valuetext', '1000 instructions per second');
+  await expect(page.getByTestId('mem-00020')).toContainText('34');
+  await page.getByTestId('control-run').click();
+  await expect(page.getByTestId('control-run')).toContainText('Continue');
+});

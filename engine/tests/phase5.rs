@@ -197,3 +197,22 @@ fn rewind_is_bounded_by_retained_history() {
     assert!(!s.step_back());
     assert_eq!(s.step_count(), 2);
 }
+
+#[test]
+fn rewind_then_edit_future_instruction_preserves_live_memory() {
+    let first = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 1\nHLT");
+    let mut s = ExecutionSession::with_symbols(first.program.unwrap(), first.symbols);
+    s.run(3);
+    assert_eq!(s.registers().ax, 2);
+    assert!(s.step_back());
+    assert_eq!(s.memory().read_word(0, 0x20), 1);
+    let edited = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 2\nHLT");
+    s.apply_program(edited.program.unwrap(), edited.symbols)
+        .unwrap();
+    assert_eq!(s.step_count(), 2);
+    assert_eq!(s.memory().read_word(0, 0x20), 1);
+    assert_eq!(s.run(10), ExecutionStatus::Halted);
+    assert_eq!(s.registers().ax, 3);
+    assert_eq!(s.history()[0].source_revision, 0);
+    assert_eq!(s.history().last().unwrap().source_revision, 1);
+}

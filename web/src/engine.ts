@@ -261,7 +261,12 @@ export class Engine {
     if (!pointer) throw new EngineError('runtime', 'The engine could not allocate source memory.');
     try {
       new Uint8Array(this.exports.memory.buffer, pointer, bytes.length).set(bytes);
-      return this.take(this.exports.engine_apply_source(pointer, bytes.length)) as { applied: boolean; report: AssemblyReport; compatibilityError: string | null };
+      const payload = this.take(this.exports.engine_apply_source(pointer, bytes.length)) as Record<string, unknown>;
+      if (payload && payload.kind === 'invalid-call') throw new EngineError('runtime', String(payload.message));
+      if (!payload || typeof payload.applied !== 'boolean' || !payload.report || typeof payload.report !== 'object') {
+        throw new EngineError('corrupt', 'The engine returned an unexpected checkpoint response.');
+      }
+      return payload as { applied: boolean; report: AssemblyReport; compatibilityError: string | null };
     } finally { this.exports.engine_dealloc(pointer, bytes.length); }
   }
 

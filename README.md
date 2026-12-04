@@ -463,7 +463,7 @@ features stay distinguishable.
 ## WebAssembly boundary (ABI v3)
 
 ABI v1 was a single `engine_abi_version()` probe. ABI v3 keeps that export (it
-now returns `2`) and adds a JSON interface. The Rust side lives in
+now returns `3`). Version 3 adds checkpoint operations and preserves an existing session when assembly fails. The Rust side lives in
 `engine/src/wasm.rs` and is described by `engine/src/serialize.rs`; the host side
 is `web/src/engine.ts`.
 
@@ -486,19 +486,20 @@ live count for leak tests.
 
 | Export | Purpose |
 | --- | --- |
-| `engine_abi_version` | returns `2` |
+| `engine_abi_version` | returns `3` |
 | `engine_alloc` / `engine_dealloc` / `engine_reset_allocator` / `engine_live_allocations` | explicit memory ownership |
 | `engine_memory_size` / `engine_hard_step_limit` | 1 MiB / 1,000,000 |
 | `engine_assemble(ptr, len)` | Rust assembler report: diagnostics, program, symbols |
 | `engine_session_state` | status, IP, registers, flags, fault, history length |
-| `engine_step` / `engine_run(steps)` / `engine_continue` | real interpreter calls |
+| `engine_step` / `engine_step_back` / `engine_run(steps)` / `engine_continue` | real interpreter calls and bounded rewind |
+| `engine_apply_source(ptr, len)` | reassemble and attach only if checkpoint-compatible |
 | `engine_reset` / `engine_clear_session` | fresh session / drop the session |
 | `engine_history` / `engine_set_history_limit(n)` | bounded step records |
 | `engine_read_memory(address, len)` | bounded memory window (max 4096 bytes) |
 | `engine_supported_mnemonics` | what the interpreter executes today |
 | `engine_last_error` | last malformed-call error |
 
-Statuses are `ready`, `running`, `paused`, `halted`, `faulted` and
+Statuses are `ready`, `running`, `paused`, `halted`, `terminated`, `faulted` and
 `step-limit-reached`; the browser distinguishes a missing module, a bad ABI, a
 corrupt payload, an assembly failure, a runtime fault, an unsupported
 instruction and a normal halt. No Rust struct crosses the boundary — only the
@@ -513,7 +514,8 @@ documented JSON fields.
 - **Editor** — Monaco with an `asm8086` language: Monarch tokens, bracket
   config, hover documentation for mnemonics/flags, and completion. Six starter
   programs, Clear and Reset editor actions.
-- **Controls** — Assemble, Run/Pause/Continue, Step and Reset. Continuous execution uses bounded Rust batches and yields to the browser between batches.
+- **Controls** — Assemble, Run/Pause/Continue, Step, Step Back and Reset, with adjustable instruction rate. Continuous execution uses bounded Rust batches and yields to the browser between batches.
+- **Checkpoint editing** — source edits pause execution. Apply Changes & Continue preserves CPU and RAM only if the origin, entry, instruction boundaries, data values and symbol layout remain compatible. Older history stays available but its source links are disabled after revision changes.
 - **Inspector** — open and close a single selected CPU, Flags, Memory, History, Output or Diagnostics view. Error indicators remain visible outside the Inspector.
 - **Themes** — dark blue/black by default, or a locally persisted light blue/white theme.
 - **Diagnostics** — build and source-located runtime diagnostics with click-to-jump and Monaco markers. DOS output is displayed in the Output view.
