@@ -101,6 +101,14 @@ HLT
   },
 ];
 
+/** Read a `?src=` query parameter, used for shareable source links. */
+export function sourceFromLocation(search: string): string | null {
+  if (!search || search.length < 2) return null;
+  const params = new URLSearchParams(search);
+  const value = params.get('src');
+  return value && value.trim().length > 0 ? value : null;
+}
+
 export const defaultExample = examples[0];
 
 export const DEFAULT_SOURCE = defaultExample.source;

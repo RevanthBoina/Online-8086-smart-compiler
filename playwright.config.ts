@@ -21,17 +21,22 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
-    baseURL: dev ? baseURL : `${baseURL}/Online-8086-Smart-Compiler`,
+    baseURL: dev ? `${baseURL}/` : `${baseURL}/Online-8086-Smart-Compiler/`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: dev
-      ? `npx vite --host 127.0.0.1 --port ${PORT} --strictPort`
-      : `npm run build && npx vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
-    url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 180_000,
-  },
+  // CI builds and serves the bundle itself (`E2E_EXTERNAL_SERVER=1`) so a slow
+  // build cannot be mistaken for a test failure. Locally Playwright manages it.
+  webServer:
+    process.env.E2E_EXTERNAL_SERVER === '1'
+      ? undefined
+      : {
+          command: dev
+            ? `npx vite --host 127.0.0.1 --port ${PORT} --strictPort`
+            : `npm run build && npx vite preview --host 127.0.0.1 --port ${PORT} --strictPort`,
+          url: baseURL,
+          reuseExistingServer: !process.env.CI,
+          timeout: 240_000,
+        },
 });

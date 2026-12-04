@@ -17,7 +17,7 @@ import {
   type SessionState,
   type StepRecord,
 } from './engine';
-import { DEFAULT_SOURCE } from './examples';
+import { DEFAULT_SOURCE, sourceFromLocation } from './examples';
 
 export type EngineConnection =
   | { kind: 'loading' }
@@ -41,7 +41,9 @@ function initialMemoryWindow(): MemoryWindow {
 
 export function useCompiler() {
   const [connection, setConnection] = useState<EngineConnection>({ kind: 'loading' });
-  const [source, setSource] = useState(DEFAULT_SOURCE);
+  const [source, setSource] = useState(
+    () => sourceFromLocation(typeof window === 'undefined' ? '' : window.location.search) ?? DEFAULT_SOURCE,
+  );
   const [fileName] = useState('main.asm');
   const [report, setReport] = useState<AssemblyReport | null>(null);
   const [session, setSession] = useState<SessionState | null>(null);

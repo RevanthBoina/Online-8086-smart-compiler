@@ -58,10 +58,14 @@ jobs:
       - name: Browser integration tests
         run: |
           npx playwright install --with-deps chromium
-          npm run test:e2e
+          npm run build
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
+          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-Smart-Compiler/
+          npx playwright test
         env:
           CI: "1"
           E2E_TARGET: built
+          E2E_EXTERNAL_SERVER: "1"
 
       - name: Production frontend build
         run: npm run build

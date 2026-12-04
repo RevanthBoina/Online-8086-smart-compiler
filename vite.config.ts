@@ -12,8 +12,25 @@ const base = process.env.VITE_BASE ?? '/Online-8086-Smart-Compiler/';
 
 const page = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 
+/**
+ * Dev-server only: serve the compiler at `/compile` and `/compile/` like the
+ * production bundle does (where `compile/index.html` is a real file). Without
+ * this, `npm run dev` would only expose `/compile.html`.
+ */
+const compileRoute = {
+  name: '8086-compile-route',
+  configureServer(server: { middlewares: { use: (handler: (req: { url?: string }, res: unknown, next: () => void) => void) => void } }) {
+    server.middlewares.use((req, _res, next) => {
+      if (req.url === '/compile' || req.url === '/compile/' || req.url?.startsWith('/compile/?')) {
+        req.url = '/compile.html';
+      }
+      next();
+    });
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), compileRoute],
   base,
   publicDir: 'web/public',
   server: { host: '0.0.0.0', allowedHosts: true },

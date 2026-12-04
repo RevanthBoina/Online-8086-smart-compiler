@@ -83,15 +83,33 @@ jobs:
         run: npm run build:wasm
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+      - name: Build the production bundle
+        run: npm run build
+      - name: Serve the production bundle
+        run: |
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
+          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-Smart-Compiler/
       - name: Playwright tests against the production build
-        run: npm run test:e2e
+        run: npx playwright test
         env:
           CI: "1"
           E2E_TARGET: built
-      - name: Upload Playwright report
+          E2E_EXTERNAL_SERVER: "1"
+      - name: Playwright failure report
+        if: always()
+        run: |
+          if [ -f playwright-report/index.html ]; then
+            echo '### Playwright report' >> "$GITHUB_STEP_SUMMARY"
+            node -e "const fs=require('fs');const files=fs.readdirSync('test-results',{recursive:true}).filter(f=>f.endsWith('error-context.md'));for(const f of files.slice(0,5)){console.log('--- '+f+' ---');console.log(fs.readFileSync('test-results/'+f,'utf8').slice(0,4000));}" >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+            ls test-results 2>/dev/null || true
+          fi
+      - name: Upload Playwright artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
-          path: playwright-report
+          name: playwright-artifacts
+          path: |
+            playwright-report
+            test-results
+            preview.log
           retention-days: 7

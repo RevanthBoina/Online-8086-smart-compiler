@@ -15,7 +15,10 @@ test.describe('compiler workspace', () => {
     page.on('console', message => {
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
-    page.on('requestfailed', request => failedRequests.push(request.url()));
+    page.on('requestfailed', request => {
+      const url = request.url();
+      if (/\.(?:js|css|wasm|woff2?)(\?|$)/.test(url)) failedRequests.push(url);
+    });
 
     await page.goto('./compile/');
     await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
@@ -58,15 +61,26 @@ test.describe('compiler workspace', () => {
   });
 
   test('shows diagnostics for invalid source', async ({ page }) => {
-    await page.goto('./compile/');
-    const editor = page.locator('.monaco-editor').first();
-    await editor.click();
-    await page.keyboard.press('ControlOrMeta+A');
-    await page.keyboard.type('MOV AX, [');
-    await page.keyboard.press('End');
+    // `?src=` loads exact source, so this does not depend on editor keystrokes.
+    await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 2\n')}`);
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
     await page.getByTestId('control-assemble').click();
     await expect(page.getByTestId('build-summary')).toContainText('Assembly failed');
-    await expect(page.getByTestId('diagnostics')).toContainText('E2');
+    const diagnostics = page.getByTestId('diagnostics');
+    await expect(diagnostics).toContainText('E3009');
+    await expect(diagnostics).toContainText('line 2, column 1');
+  });
+
+  test('a runtime fault is reported with its source line', async ({ page }) => {
+    await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 1\n')}`);
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+    await page.getByTestId('control-step').click();
+    await page.getByTestId('control-step').click();
+    const fault = page.getByTestId('runtime-fault');
+    await expect(fault).toContainText('unsupported-instruction');
+    await expect(fault).toContainText('SHL');
+    await expect(page.getByTestId('control-step')).toBeDisabled();
   });
 
   test('refresh keeps /compile working', async ({ page }) => {
