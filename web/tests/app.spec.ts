@@ -1,7 +1,105 @@
-import { test, expect } from '@playwright/test';
-test('loads the real Rust WebAssembly module', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Assembly Lab.' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('WebAssembly engine ready · ABI v1');
-  await expect(page.locator('.monaco-editor')).toBeVisible();
+import { expect, test } from '@playwright/test';
+
+/**
+ * Browser integration tests.
+ *
+ * These run in GitHub Actions against the production bundle, so they exercise
+ * the GitHub Pages base path, the `/compile` entry point and the real
+ * `engine.wasm` fetch. The development sandbox cannot download a browser, so
+ * locally the same behaviour is covered by the Vitest suites, which load the
+ * identical WASM bytes.
+ */
+
+test.describe('compiler workspace', () => {
+  test('loads the real Rust WebAssembly engine at /compile', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    const failedRequests: string[] = [];
+    page.on('console', message => {
+      if (message.type() === 'error') consoleErrors.push(message.text());
+    });
+    page.on('requestfailed', request => {
+      const url = request.url();
+      if (/\.(?:js|css|wasm|woff2?)(\?|$)/.test(url)) failedRequests.push(url);
+    });
+
+    await page.goto('./compile/');
+    await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('WebAssembly');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+    await expect(page.locator('.monaco-editor')).toBeVisible();
+
+    expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
+    expect(failedRequests, failedRequests.join('\n')).toEqual([]);
+  });
+
+  test('assembles, runs and reaches the canonical final state', async ({ page }) => {
+    await page.goto('./compile/');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+
+    await page.getByTestId('control-run').click();
+    await expect(page.getByTestId('reg-AX')).toContainText('000F');
+    await expect(page.getByTestId('reg-BX')).toContainText('000A');
+    await expect(page.getByTestId('reg-CX')).toContainText('000F');
+
+    // HLT is terminal.
+    await expect(page.getByTestId('control-step')).toBeDisabled();
+    await expect(page.getByTestId('control-reset')).toBeEnabled();
+
+    await page.getByTestId('control-reset').click();
+    await expect(page.getByTestId('reg-AX')).toContainText('0000');
+  });
+
+  test('steps one instruction and shows real flags', async ({ page }) => {
+    await page.goto('./compile/');
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+
+    await page.getByTestId('control-step').click();
+    await expect(page.getByTestId('reg-AX')).toContainText('0005');
+    await expect(page.getByTestId('reg-AL')).toContainText('05');
+  });
+
+  test('shows diagnostics for invalid source', async ({ page }) => {
+    // `?src=` loads exact source, so this does not depend on editor keystrokes.
+    await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 2\n')}`);
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly failed');
+    const diagnostics = page.getByTestId('diagnostics');
+    await expect(diagnostics).toContainText('E3009');
+    // The diagnostic points at the offending shift count on line 2.
+    await expect(diagnostics).toContainText('line 2, column 9');
+  });
+
+  test('a runtime fault is reported with its source line', async ({ page }) => {
+    await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 1\n')}`);
+    await page.getByTestId('control-assemble').click();
+    await expect(page.getByTestId('build-summary')).toContainText('Assembly succeeded');
+    await page.getByTestId('control-step').click();
+    await page.getByTestId('control-step').click();
+    const fault = page.getByTestId('runtime-fault');
+    await expect(fault).toContainText('unsupported-instruction');
+    await expect(fault).toContainText('SHL');
+    await expect(page.getByTestId('control-step')).toBeDisabled();
+  });
+
+  test('refresh keeps /compile working', async ({ page }) => {
+    await page.goto('./compile/');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+    await page.reload();
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+  });
+});
+
+test.describe('engine harness', () => {
+  test('reports the real engine result for the canonical program', async ({ page }) => {
+    await page.goto('./dev.html');
+    await expect(page.locator('#output')).toContainText('"ax": 15');
+    await expect(page.locator('#output')).toContainText('"status": "halted"');
+    // The host frees each result inside the call, so nothing stays allocated.
+    await expect(page.locator('#output')).toContainText('"liveAllocations": 0');
+  });
 });

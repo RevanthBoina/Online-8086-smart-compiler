@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 
-use crate::execution::{RuntimeFault, StepRecord};
+use crate::execution::StepRecord;
+use crate::faults::{FaultLocation, RuntimeFault};
 use crate::flags::Flags;
 use crate::instruction::{AssembledInstruction, AssembledProgram};
 use crate::memory::Memory;
@@ -34,6 +35,8 @@ pub struct Cpu {
     pub step_count: u64,
     program: AssembledProgram,
     instruction_by_address: HashMap<u16, usize>,
+    /// Source location of the most recent fault, when known.
+    fault_location: Option<FaultLocation>,
 }
 
 impl Cpu {
@@ -60,6 +63,7 @@ impl Cpu {
             step_count: 0,
             program,
             instruction_by_address,
+            fault_location: None,
         }
     }
 
@@ -80,9 +84,12 @@ impl Cpu {
         let flags_before = self.flags;
         let ip_before = self.ip;
 
+        self.fault_location = None;
         if let Err(fault) = self.execute(&instruction) {
+            let location = FaultLocation::from_span(instruction.span);
+            self.fault_location = Some(location);
             self.status = CpuStatus::Faulted;
-            return Err(fault);
+            return Err(fault.with_location(Some(location)));
         }
 
         self.step_count += 1;
@@ -103,6 +110,11 @@ impl Cpu {
         })
     }
 
+    /// Source location attached to the most recent fault.
+    pub fn fault_location(&self) -> Option<FaultLocation> {
+        self.fault_location
+    }
+
     fn fetch_instruction(&self) -> Result<&AssembledInstruction, RuntimeFault> {
         if let Some(index) = self.instruction_by_address.get(&self.ip) {
             return Ok(&self.program.instructions[*index]);
@@ -111,8 +123,14 @@ impl Cpu {
             let start = u32::from(data.address);
             u32::from(self.ip) >= start && u32::from(self.ip) < start + data.size
         }) {
-            return Err(RuntimeFault::InstructionPointerInData { ip: self.ip });
+            return Err(RuntimeFault::InstructionPointerInData {
+                ip: self.ip,
+                location: None,
+            });
         }
-        Err(RuntimeFault::InvalidInstructionPointer { ip: self.ip })
+        Err(RuntimeFault::InvalidInstructionPointer {
+            ip: self.ip,
+            location: None,
+        })
     }
 }

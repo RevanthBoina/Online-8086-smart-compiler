@@ -1,10 +1,13 @@
-# Assembly Lab
+# 8086 Smart Compiler
 
-A browser-only 8086 assembler and simulator. The **lexer, parser, symbol table,
-two-pass assembler and a stepwise CPU interpreter** are implemented in Rust.
-Assembled instructions execute directly as typed IR — machine-code bytes are still
-not emitted. The editor, Monaco shell and WASM connectivity check remain in place,
-and the interpreter is not wired into the UI yet.
+A browser-only 8086 assembler, CPU simulator and developer workspace. The lexer,
+parser, symbol table, two-pass assembler and stepwise interpreter are Rust
+compiled to WebAssembly; the UI is React + TypeScript + Monaco. There is no
+backend and no JavaScript re-implementation of the machine: every register,
+flag, memory byte and diagnostic on screen comes from the Rust engine.
+
+- Compiler: <https://revanthboina.github.io/Online-8086-Smart-Compiler/compile/>
+- Source: <https://github.com/RevanthBoina/Online-8086-Smart-compiler>
 
 ## Status
 
@@ -18,9 +21,11 @@ and the interpreter is not wired into the UI yet.
 | Register file, flags and 1 MiB segmented memory | Implemented |
 | Stepwise interpreter (arithmetic, logic, MOV, jumps, loops) | Implemented subset |
 | Stack, procedure calls, DOS interrupts, shifts/rotates, MUL/DIV | Not yet (explicit runtime faults) |
-| Execution timeline and history | `ExecutionSession` history; UI not yet |
-| Monaco error markers and assembler UI | Not yet |
-| Browser/WASM ABI | ABI v1 connectivity check preserved |
+| Bounded execution history and step deltas | Implemented |
+| Monaco editor, diagnostics, registers, flags, memory, history UI | Implemented |
+| Browser ↔ Rust boundary | ABI v2 JSON interface over WASM |
+| GitHub Pages deployment of `/compile` | Implemented (`.github/workflows/deploy.yml`) |
+| Machine-code encoder / binary export | Not yet |
 
 ## Commands
 
@@ -32,25 +37,44 @@ npm ci
 rustup target add wasm32-unknown-unknown
 npm run build:wasm       # writes web/public/engine.wasm
 npm run dev              # Vite development server
+npm test                 # Vitest suites (they load the real engine.wasm)
+npm run build            # TypeScript + Vite + GitHub Pages post-build
+npm run preview          # serve dist/ at http://localhost:4173
+npx playwright install --with-deps chromium
+npm run test:e2e         # Playwright, against the production build
 cargo fmt --all -- --check
 cargo test               # Rust unit and integration tests
-npm test                 # Vitest frontend tests
-npm run build            # TypeScript + Vite production build
-npx playwright install --with-deps chromium
-npm run test:e2e         # browser smoke test (needs the WASM build)
 ```
 
-`npm run build` succeeds without `engine.wasm`, but the running app reports the
-missing module rather than pretending the engine is connected. Build WASM first
-for a deployable artifact. `web/public/engine.wasm` is generated and ignored by
-Git.
+`npm run build` succeeds without `engine.wasm`, but the page then reports the
+missing module instead of pretending the engine is connected, and `npm test`
+fails with an explicit "run npm run build:wasm" message. Build WASM first for a
+deployable artifact. `web/public/engine.wasm` is generated and ignored by Git.
+
+### The browser workspace
+
+The production bundle has three real HTML entry points, so GitHub Pages — a
+static host without SPA fallback — can serve every route as a file:
+
+| URL | File | Purpose |
+| --- | --- | --- |
+| `/Online-8086-Smart-Compiler/` | `dist/index.html` | redirects to `compile/` |
+| `/Online-8086-Smart-Compiler/compile` and `…/compile/` | `dist/compile/index.html` | the compiler |
+| `/Online-8086-Smart-Compiler/dev.html` | `dist/dev.html` | headless engine harness used by Playwright |
+| anything else | `dist/404.html` | re-serves the compiler |
+
+`npm run dev` serves the app at `/compile` as well, but the tests deliberately
+run against the built output so the base path is verified the way Pages serves
+it. `scripts/postbuild.mjs` moves `compile.html` to `compile/index.html`,
+writes `404.html`, checks every referenced asset exists under the base path and
+asserts no localhost URLs leaked into the HTML.
 
 ## Repository layout
 
 ```text
 engine/
   src/
-    lib.rs            Public engine API and unchanged WASM ABI v1
+    lib.rs            Public engine API, ABI version, module wiring
     lexer.rs          ASCII tokenizer with byte offsets, lines and columns
     parser.rs         Statements, labels, data, operands and addressing
     instruction.rs    Registers, mnemonics, typed IR, assembled output types
@@ -62,15 +86,21 @@ engine/
     memory.rs         1 MiB memory, address translation and change log
     cpu.rs            CPU state, fetch loop and step recording
     execute.rs        Per-mnemonic execution semantics
-    execution.rs      Execution sessions, step budget, faults, history
+    execution.rs      Execution sessions, bounded runs, history, deltas
+    faults.rs         Runtime faults with source locations
+    serialize.rs      JSON contract for the browser boundary
+    wasm.rs           Inspectable WASM ABI v2 exports and allocation rules
   tests/
-    abi.rs            Existing WASM ABI compatibility test
+    abi.rs            ABI v2 tests driving the exported boundary byte-for-byte
     assembler.rs      Integration tests, including the required programs
     execution.rs      Interpreter and execution-session integration tests
 web/
-  src/                React/Monaco shell and WASM loader (unchanged)
-scripts/build-wasm.mjs
-.github/workflows/ci.yml
+  src/                React workspace: editor, registers, flags, memory, history
+  tests/              Vitest (real engine.wasm) and Playwright specs
+scripts/build-wasm.mjs   cargo build + copy engine.wasm into the static files
+scripts/postbuild.mjs    GitHub Pages layout, 404 fallback and asset checks
+.github/workflows/ci.yml         fmt, clippy, Rust tests, frontend tests, build, e2e
+.github/workflows/deploy.yml     builds and deploys dist/ to GitHub Pages
 ```
 
 ## Pipeline
@@ -282,8 +312,9 @@ Executed subset (everything else the assembler accepts faults at run time):
 Deliberately **not** executed yet: shifts/rotates (`SHL`, `SHR`, `SAR`, `ROL`,
 `ROR`, `RCL`, `RCR`), `MUL`, `IMUL`, `DIV`, `IDIV`, `PUSH`, `POP`, `CALL`,
 `RET` and `INT`. They assemble successfully and then produce
-`RuntimeFault::UnsupportedInstruction { mnemonic, address }`. No stack frame or
-interrupt table exists yet, so `SP` starts at `FFFEh` for a later `PUSH` phase.
+`RuntimeFault::UnsupportedInstruction { mnemonic, address }`, which carries the
+original source line so the UI can point at it. No stack frame or interrupt
+table exists yet, so `SP` starts at `FFFEh` for a later `PUSH` phase.
 
 Flag rules:
 
@@ -319,16 +350,43 @@ assert_eq!(status, ExecutionStatus::Halted);
 `Registers` and `Flags` before and after, and the physical `MemoryChange` list
 (address, before, after) that the instruction actually wrote. `ExecutionSession`
 keeps these records in `history()`, exposes `registers()`, `flags()`, `memory()`,
-`ip()`, `step_count()` and `status()`, and stores the first `RuntimeFault` in
-`fault()`.
+`ip()`, `step_count()`, `history_len()`, `history_limit()` and `status()`, and
+stores the first `RuntimeFault` in `fault()`. A typical browser driver is
+`step()` for single steps, `run(40)` for the Run button and
+`continue_running()` for Continue.
 
-`ExecutionStatus` is one of `Ready` (nothing executed), `Running`, `Halted`,
-`Faulted` or `StepLimitReached`. `run(max_steps)` executes at most `max_steps`
-more instructions and stops early on `HLT` or a fault; `run(0)` reports
-`StepLimitReached` without executing anything, and stepping a finished session
-returns `RuntimeFault::ExecutionFinished`. A hard ceiling of
-`HARD_STEP_LIMIT = 1_000_000` instructions protects the browser from runaway
-loops even when a caller asks for more.
+### Bounded runs versus the hard limit
+
+Phase 3 conflated two different limits under `StepLimitReached`. They are now
+separate:
+
+| Situation | Status | Resumable |
+| --- | --- | --- |
+| Nothing executed yet | `Ready` | yes |
+| Progress made, more to do | `Running` | yes |
+| `run(max_steps)` spent its budget | `Paused` | **yes** |
+| `HLT` executed | `Halted` | no |
+| Runtime fault | `Faulted` | no |
+| 1,000,000 instructions executed | `StepLimitReached` | no |
+
+`ExecutionStatus::is_resumable()` and `is_terminal()` encode that distinction, so
+`Step` and `Continue` work after a bounded `Run`, and the browser can enable
+buttons from the engine's own state. `run(max_steps)` stops early on `HLT` or a
+fault, `run(0)` pauses without executing, and a session at the hard limit keeps
+reporting `StepLimitReached` with `RuntimeFault::StepLimitExceeded`. The limit
+itself was not weakened: `HARD_STEP_LIMIT` is still 1,000,000.
+
+`reset()` builds a brand-new session from the same program (registers, flags,
+memory, IP, step counter, history and faults all clear), and a faulted session
+stays sticky — it keeps returning the same fault until it is reset. HLT is
+terminal: further `step()`/`run()` calls report `ExecutionFinished`/`Halted`
+without changing `step_count`.
+
+History is bounded. A session keeps `DEFAULT_HISTORY_LIMIT = 256` records by
+default, `ExecutionSession::with_history_limit` / `set_history_limit` change it,
+and `dropped_history()` counts the records that rolled out. Each `StepRecord`
+also exposes `register_changes()` and `flag_changes()`, which is what the history
+panel renders.
 
 Runtime faults are ordinary values, never panics:
 
@@ -397,27 +455,108 @@ features stay distinguishable.
 - Only ASCII source/string bytes are supported.
 - `POP CS` is accepted because it exists on the 8086, although it is unusual and
   not portable to later CPUs.
-- The assembler and interpreter are not exposed through the WASM boundary or
-  wired into the UI yet; the existing ABI v1 connectivity check still works. The
-  structured Rust result and the step API are the integration boundary for the
-  next phase.
-- Playwright is configured but not run in this environment because browser
-  downloads are blocked here.
+- The console panel is intentionally empty: the executed subset performs no I/O,
+  so the UI reports "no program output" instead of inventing messages.
+- Execution history is a bounded window of recent steps, not an unbounded
+  timeline; a UI can show at most `history_limit` records at a time.
+- Playwright is configured and runs in GitHub Actions. In the sandbox used to
+  develop this phase, Chromium could not be downloaded, so the browser specs were
+  written and wired up but verified locally only through the Vitest suites,
+  which exercise the same `engine.wasm` and the same host code.
 
-## WASM and frontend
+## WebAssembly boundary (ABI v2)
 
-The frontend still loads `engine.wasm` from the app's own static files, calls
-`engine_abi_version()`, and displays a clear failure if the module is missing or
-incompatible. Monaco is bundled locally, and the app remains fully static with no
-backend. The assembler and future CPU will be surfaced through a versioned,
-JSON-aware WASM API in the next phase rather than adding browser APIs to the
-engine.
+ABI v1 was a single `engine_abi_version()` probe. ABI v2 keeps that export (it
+now returns `2`) and adds a JSON interface. The Rust side lives in
+`engine/src/wasm.rs` and is described by `engine/src/serialize.rs`; the host side
+is `web/src/engine.ts`.
 
-## CI
+### Ownership rules
 
-`.github/workflows/ci.yml` runs, on pushes and pull requests:
+The host owns every allocation:
+
+1. `engine_alloc(len)` reserves `len` writable bytes and returns a pointer.
+2. The host writes UTF-8 source into `memory[ptr .. ptr+len]`.
+3. A command returns a pointer to a length-prefixed result: a little-endian
+   `u32` byte length, then that many UTF-8 bytes.
+4. The host reads the payload and calls `engine_dealloc(ptr, len + 4)`.
+
+Each command replaces the previous result buffer, so at most one result can be
+alive at a time. `engine_reset_allocator()` frees everything and drops the
+session (used when the page unloads), and `engine_live_allocations()` exposes the
+live count for leak tests.
+
+### Exports
+
+| Export | Purpose |
+| --- | --- |
+| `engine_abi_version` | returns `2` |
+| `engine_alloc` / `engine_dealloc` / `engine_reset_allocator` / `engine_live_allocations` | explicit memory ownership |
+| `engine_memory_size` / `engine_hard_step_limit` | 1 MiB / 1,000,000 |
+| `engine_assemble(ptr, len)` | Rust assembler report: diagnostics, program, symbols |
+| `engine_session_state` | status, IP, registers, flags, fault, history length |
+| `engine_step` / `engine_run(steps)` / `engine_continue` | real interpreter calls |
+| `engine_reset` / `engine_clear_session` | fresh session / drop the session |
+| `engine_history` / `engine_set_history_limit(n)` | bounded step records |
+| `engine_read_memory(address, len)` | bounded memory window (max 4096 bytes) |
+| `engine_supported_mnemonics` | what the interpreter executes today |
+| `engine_last_error` | last malformed-call error |
+
+Statuses are `ready`, `running`, `paused`, `halted`, `faulted` and
+`step-limit-reached`; the browser distinguishes a missing module, a bad ABI, a
+corrupt payload, an assembly failure, a runtime fault, an unsupported
+instruction and a normal halt. No Rust struct crosses the boundary — only the
+documented JSON fields.
+
+## User interface
+
+`/compile` is a compiler workspace rather than a landing page:
+
+- **Header** — product name, file name, and the live engine status (including
+  the ABI version) so it is obvious the Rust module loaded.
+- **Editor** — Monaco with an `asm8086` language: Monarch tokens, bracket
+  config, hover documentation for mnemonics/flags, and completion. Six starter
+  programs, Clear and Reset editor actions.
+- **Controls** — Assemble, Step, Run (40 instructions per press), Continue and
+  Reset. Each button is enabled only when the engine can honour it; `Run` after
+  `HLT` is disabled rather than pretending to do something.
+- **Diagnostics** — build summary, code/message/line/column for every
+  diagnostic, click-to-jump, Monaco markers over the offending span, plus a
+  runtime-fault card and a console that states honestly that this instruction
+  subset performs no I/O.
+- **Registers** — AX/BX/CX/DX with AH/AL… byte halves, SI/DI/BP/SP, the four
+  segment registers and IP, in hex with decimal underneath. Changed values (and
+  the byte halves of changed words) are highlighted from the engine's own
+  `registerChanges` list.
+- **Flags** — CF, PF, AF, ZF, SF, OF as 1/0 indicators, never hardcoded.
+- **Memory** — a 128-byte window of the 1 MiB physical space with hex, ASCII,
+  address navigation, previous/next ranges, and highlighting for the bytes the
+  last instruction wrote. Only the visible window is transferred; the whole
+  megabyte never enters React state.
+- **History** — address, instruction, `IP before → after`, changed registers,
+  flags and memory, retained to a configurable limit (16–256) and rendered from
+  the bounded engine buffer. Clicking an entry jumps to its line.
+
+## CI and deployment
+
+`.github/workflows/ci.yml` runs on pushes and pull requests:
 
 - `cargo fmt --all -- --check`
+- `cargo clippy --all-targets -- -D warnings`
 - `cargo test --workspace`
 - `cargo build --release --target wasm32-unknown-unknown -p assembly-engine`
 - `npm ci`, `npm run build:wasm`, `npm test`, `npm run build`
+- a check that `dist/compile/index.html`, `dist/404.html`, `dist/engine.wasm`
+  and `dist/.nojekyll` exist and that assets resolve under the base path
+- Playwright against the built output (`npm run test:e2e`)
+
+`.github/workflows/deploy.yml` runs on pushes to `main` (and manually). It
+installs Rust 1.88 with the WASM target, npm dependencies, runs formatting,
+Clippy, Rust tests, frontend unit tests and the Playwright suite, builds the
+production bundle with `VITE_BASE=/Online-8086-Smart-Compiler/`, then deploys
+`dist/` with `actions/configure-pages`, `actions/upload-pages-artifact` and
+`actions/deploy-pages` using `pages: write` and `id-token: write`.
+
+The deployed compiler is
+<https://revanthboina.github.io/Online-8086-Smart-Compiler/compile/>.
+

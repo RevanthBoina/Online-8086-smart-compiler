@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>8086 Smart Compiler — renderer harness</title>
+    <style>
+      body { margin: 0; font-family: ui-sans-serif, system-ui, sans-serif; background: #0d1210; color: #e8ece4; }
+      .harness { padding: 24px; max-width: 900px; margin: 0 auto; }
+      .harness h1 { font-size: 18px; letter-spacing: -0.02em; }
+      .harness p { color: #8c9a8d; font-size: 13px; }
+      pre { background: #161d18; border: 1px solid #2b342c; border-radius: 6px; padding: 14px; font-size: 12px; overflow: auto; }
+      button { background: #b7ef75; border: 0; border-radius: 5px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <div id="harness" class="harness">
+      <h1>Renderer harness</h1>
+      <p>
+        Headless verification page: it assembles and executes the canonical
+        program through the real WebAssembly engine and prints the result. The
+        Playwright suite asserts on the JSON below.
+      </p>
+      <button id="run" type="button">Run the canonical program</button>
+      <pre id="output">idle</pre>
+    </div>
+    <script type="module" src="./web/harness.ts"></script>
+  </body>
+</html>

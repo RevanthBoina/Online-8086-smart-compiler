@@ -1,10 +1,207 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import App from './App';
-vi.mock('@monaco-editor/react', () => ({ default: () => <div>Editor placeholder</div> }));
-vi.mock('./engine', () => ({ loadEngine: async () => ({ abiVersion: 1 }) }));
-it('shows the connected engine and editor', async () => {
+import { wasmBytes, stubWasmFetch } from '../tests/setup';
+import { hex } from './format';
+
+/**
+ * These tests drive the real UI against the real `engine.wasm`: the same
+ * WebAssembly module the browser loads. Only the Monaco component is replaced,
+ * because the editor's DOM is not what these assertions are about.
+ */
+vi.mock('@monaco-editor/react', () => ({
+  default: ({ value, onChange }: { value?: string; onChange?: (value: string) => void }) => (
+    <textarea
+      aria-label="assembly source"
+      value={value ?? ''}
+      onChange={event => onChange?.(event.target.value)}
+    />
+  ),
+}));
+
+beforeAll(() => {
+  globalThis.fetch = stubWasmFetch() as unknown as typeof fetch;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+async function renderCompiler() {
   render(<App />);
-  expect(screen.getByText('Editor placeholder')).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('ABI v1'));
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/));
+}
+
+function register(name: string): string {
+  const cell = screen.getByTestId(`reg-${name}`);
+  const value = cell.querySelector('.reg-hex');
+  return value?.textContent ?? '';
+}
+
+function flag(name: string): string {
+  return within(screen.getByTestId(`flag-${name}`)).getAllByText(/^[01]$/)[0].textContent ?? '';
+}
+
+describe('8086 Smart Compiler workspace', () => {
+  it('shows the engine status, file name and starter example', async () => {
+    await renderCompiler();
+    expect(screen.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeInTheDocument();
+    expect(screen.getAllByText('main.asm').length).toBeGreaterThan(0);
+    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/);
+    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/ABI v2/);
+    expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('MOV AX, 5');
+  });
+
+  it('accepts edited assembly source', async () => {
+    await renderCompiler();
+    const editor = screen.getByLabelText('assembly source');
+    fireEvent.change(editor, { target: { value: 'MOV AX, 1\nHLT\n' } });
+    expect((editor as HTMLTextAreaElement).value).toBe('MOV AX, 1\nHLT\n');
+  });
+
+  it('assembles through the real engine and reports success', async () => {
+    await renderCompiler();
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    expect(screen.getByText(/5 instructions · 11 bytes of code/)).toBeInTheDocument();
+  });
+
+  it('renders real diagnostics and their locations', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nSHL AX, 2\n' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('diagnostics')).toBeInTheDocument());
+    const list = screen.getByTestId('diagnostics');
+    expect(within(list).getByText('E3009')).toBeInTheDocument();
+    expect(within(list).getByText(/line 2, column 9/)).toBeInTheDocument();
+    expect(screen.getByText(/Assembly failed · 1 error/)).toBeInTheDocument();
+  });
+
+  it('steps one instruction and updates the register panel', async () => {
+    await renderCompiler();
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+
+    expect(register('AX')).toBe('0000');
+    expect(register('AL')).toBe('00');
+
+    fireEvent.click(screen.getByTestId('control-step'));
+    await waitFor(() => expect(register('AX')).toBe('0005'));
+    // Byte registers mirror their parent word.
+    expect(register('AL')).toBe('05');
+    expect(register('IP')).toBe('0003');
+  });
+
+  it('runs the program to completion and shows the halted state', async () => {
+    await renderCompiler();
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getAllByText('halted').length).toBeGreaterThan(0));
+
+    expect(register('AX')).toBe(hex(0x000f));
+    expect(register('BX')).toBe(hex(0x000a));
+    expect(register('CX')).toBe(hex(0x000f));
+    // ADD 5+10 has even parity and no carry/zero/sign/overflow.
+    expect(flag('PF')).toBe('1');
+    expect(flag('CF')).toBe('0');
+    expect(flag('ZF')).toBe('0');
+
+    // HLT is terminal: Step and Run are disabled, Reset is not.
+    expect(screen.getByTestId('control-step')).toBeDisabled();
+    expect(screen.getByTestId('control-run')).toBeDisabled();
+    expect(screen.getByTestId('control-reset')).toBeEnabled();
+  });
+
+  it('pauses a bounded run and resumes it', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'MOV CX, 3\nagain: LOOP again\nHLT\n' },
+    });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getAllByText('halted').length).toBeGreaterThan(0));
+    expect(register('CX')).toBe('0000');
+  });
+
+  it('reset restores the initial machine state', async () => {
+    await renderCompiler();
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(register('AX')).toBe(hex(0x000f)));
+
+    fireEvent.click(screen.getByTestId('control-reset'));
+    await waitFor(() => expect(register('AX')).toBe('0000'));
+    expect(register('CX')).toBe('0000');
+    expect(register('IP')).toBe('0000');
+    await waitFor(() => expect(screen.getAllByText('ready').length).toBeGreaterThan(0));
+  });
+
+  it('shows actual memory bytes and highlights changes', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'value: DW 1234h\nMOV WORD PTR [20h], 0ABCDh\nHLT\n' },
+    });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+
+    expect(within(screen.getByTestId('mem-00000')).getByText('34')).toBeInTheDocument();
+    expect(within(screen.getByTestId('mem-00001')).getByText('12')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('control-step'));
+    await waitFor(() => expect(within(screen.getByTestId('mem-00020')).getByText('CD')).toBeInTheDocument());
+    expect(screen.getByTestId('mem-00020').className).toContain('changed');
+    expect(screen.getByTestId('mem-00021').className).toContain('changed');
+  });
+
+  it('navigates memory ranges', async () => {
+    await renderCompiler();
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Next/ }));
+    await waitFor(() => expect(screen.getByTestId('mem-00080')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Prev/ }));
+    await waitFor(() => expect(screen.getByTestId('mem-00000')).toBeInTheDocument());
+  });
+
+  it('surfaces runtime faults with their source line', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nSHL AX, 1\n' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.click(screen.getByTestId('control-step'));
+    await waitFor(() => expect(screen.getByTestId('runtime-fault')).toBeInTheDocument());
+    const fault = screen.getByTestId('runtime-fault');
+    expect(fault).toHaveTextContent('unsupported-instruction');
+    expect(fault).toHaveTextContent(/SHL/);
+    expect(within(fault).getByText(/Go to line 2/)).toBeInTheDocument();
+    expect(screen.getByTestId('control-step')).toBeDisabled();
+  });
+
+  it('records execution history for each step', async () => {
+    await renderCompiler();
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByText('Assembly succeeded')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.click(screen.getByTestId('control-step'));
+    await waitFor(() => expect(screen.getByText('Execution history')).toBeInTheDocument());
+    expect(screen.getByText(/Retaining the last 64 steps/)).toBeInTheDocument();
+    const rows = screen.getAllByRole('row');
+    // header + two executed instructions
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText(/AX:0005/)).toBeInTheDocument();
+  });
+
+  it('loads a different example program', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('Load an example program'), { target: { value: 'loop' } });
+    expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('again:');
+  });
 });
