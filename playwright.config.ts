@@ -15,6 +15,8 @@ const dev = process.env.E2E_TARGET === 'dev';
 export default defineConfig({
   testDir: './web/tests',
   testMatch: '*.spec.ts',
+  // `live.spec.ts` targets a deployed site; the other specs use the webServer.
+  testIgnore: process.env.LIVE_BASE_URL ? undefined : '**/live.spec.ts',
   timeout: 60_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
@@ -23,7 +25,11 @@ export default defineConfig({
     ? [['list'], ['json', { outputFile: 'playwright-report/results.json' }]]
     : 'list',
   use: {
-    baseURL: dev ? `${baseURL}/` : `${baseURL}/Online-8086-smart-compiler/`,
+    baseURL: process.env.LIVE_BASE_URL
+      ? process.env.LIVE_BASE_URL
+      : dev
+        ? `${baseURL}/`
+        : `${baseURL}/Online-8086-smart-compiler/`,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

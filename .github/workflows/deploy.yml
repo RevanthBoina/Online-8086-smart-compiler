@@ -169,3 +169,37 @@ jobs:
             exit 1
           fi
           echo "Deployment verified: $LOWER/compile/ is live."
+
+  verify-live:
+    name: Open the deployed compiler in a browser
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Drive the deployed URL with a real browser
+        run: npx playwright test web/tests/live.spec.ts
+        env:
+          CI: "1"
+          # No local server: these specs open the deployed URL directly.
+          E2E_EXTERNAL_SERVER: "1"
+          LIVE_BASE_URL: https://revanthboina.github.io/Online-8086-smart-compiler
+      - name: Playwright failure report
+        if: always()
+        run: node scripts/report-e2e.mjs
+      - name: Upload Playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-playwright-artifacts
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
