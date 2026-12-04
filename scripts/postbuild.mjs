@@ -88,6 +88,17 @@ if (!existsSync(join(dist, 'engine.wasm'))) {
   fail('dist/engine.wasm is missing — run npm run build:wasm before npm run build.');
 }
 
+// The browser must load a fingerprinted copy of the exact WASM built alongside
+// this frontend. The legacy unversioned copy remains available for old clients.
+const wasm = join(dist, 'engine.wasm');
+const assetDir = join(dist, 'assets');
+const bundledEngines = existsSync(assetDir)
+  ? readdirSync(assetDir).filter(name => /^engine-[\w-]+\.wasm$/.test(name))
+  : [];
+if (existsSync(wasm) && !bundledEngines.some(name => readFileSync(join(assetDir, name)).equals(readFileSync(wasm)))) {
+  fail('the fingerprinted WASM asset is missing or does not match dist/engine.wasm. Run npm run build:wasm before building.');
+}
+
 if (!existsSync(join(dist, '.nojekyll'))) {
   writeFileSync(join(dist, '.nojekyll'), '');
 }

@@ -39,7 +39,7 @@ export async function wasmInstance(): Promise<WebAssembly.Instance> {
 export function stubWasmFetch() {
   return async (input: RequestInfo | URL): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!url.endsWith('engine.wasm')) return new Response('not found', { status: 404 });
+    if (!/engine(?:-[\w-]+)?\.wasm(?:\?.*)?$/.test(url)) return new Response('not found', { status: 404 });
     return new Response(wasmBytes(), { status: 200, headers: { 'content-type': 'application/wasm' } });
   };
 }

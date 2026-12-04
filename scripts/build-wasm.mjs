@@ -8,5 +8,9 @@ if (build.error) {
 }
 if (build.status !== 0) process.exit(build.status ?? 1);
 mkdirSync('web/public', { recursive: true });
+mkdirSync('web/src/generated', { recursive: true });
 copyFileSync('target/wasm32-unknown-unknown/release/assembly_engine.wasm', 'web/public/engine.wasm');
-console.log('Built web/public/engine.wasm');
+// Keep the legacy public URL, but bundle the same bytes as a hashed Vite asset
+// so an updated frontend never receives an older cached engine.
+copyFileSync('target/wasm32-unknown-unknown/release/assembly_engine.wasm', 'web/src/generated/engine.wasm');
+console.log('Built the public and versioned-bundle engine assets');

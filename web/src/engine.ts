@@ -205,7 +205,7 @@ export class Engine {
     if (abiVersion !== ABI_VERSION) {
       throw new EngineError(
         'abi',
-        `Unsupported engine ABI v${abiVersion}; this build expects v${ABI_VERSION}. Rebuild the WASM module.`,
+        `Unsupported engine ABI v${abiVersion}; this build expects v${ABI_VERSION}. Refresh the page; if running locally, rebuild the WASM module.`,
       );
     }
     for (const name of [
@@ -344,16 +344,20 @@ export async function engineFromBytes(bytes: BufferSource): Promise<Engine> {
   return Engine.fromInstance(instance);
 }
 
-/** Fetch and start `engine.wasm` from the app's own static files. */
-export async function loadEngine(url = `${import.meta.env.BASE_URL}engine.wasm`): Promise<Engine> {
+// Vite fingerprints this generated binary in production. Tying its URL to its
+// content prevents a new frontend from reusing an older cached public module.
+export const ENGINE_WASM_URL = new URL('./generated/engine.wasm', import.meta.url).href;
+
+/** Fetch and start the engine from the app's own static files. */
+export async function loadEngine(url = ENGINE_WASM_URL): Promise<Engine> {
   let response: Response;
   try {
     response = await fetch(url);
   } catch {
-    throw new EngineError('missing', `Could not reach ${url}. Run npm run build:wasm and reload.`);
+    throw new EngineError('missing', `Could not reach the engine. Refresh the page; if running locally, run npm run build:wasm.`);
   }
   if (!response.ok) {
-    throw new EngineError('missing', `Could not fetch engine.wasm (HTTP ${response.status}). Run npm run build:wasm.`);
+    throw new EngineError('missing', `Could not fetch the engine (HTTP ${response.status}). Refresh the page; if running locally, run npm run build:wasm.`);
   }
   const bytes = await response.arrayBuffer();
   if (bytes.byteLength === 0) {

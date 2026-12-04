@@ -16,6 +16,8 @@ test.describe('deployed compiler', () => {
   test('serves /compile/ with a working Rust WebAssembly engine', async ({ page }) => {
     const failedAssets: string[] = [];
     const consoleErrors: string[] = [];
+    let fingerprintedEngine = false;
+    page.on('request', request => { if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url())) fingerprintedEngine = true; });
     page.on('requestfailed', request => {
       if (/\.(?:js|css|wasm|woff2?)(\?|$)/.test(request.url())) failedAssets.push(request.url());
     });
@@ -36,6 +38,7 @@ test.describe('deployed compiler', () => {
     await expect(status).toContainText('ABI v3');
     await expect(page.locator('.monaco-editor')).toBeVisible();
 
+    expect(fingerprintedEngine).toBe(true);
     expect(failedAssets, failedAssets.join('\n')).toEqual([]);
     expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
 

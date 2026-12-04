@@ -1,6 +1,7 @@
 node_modules/
 target/
 web/public/engine.wasm
+web/src/generated/engine.wasm
 playwright-report/
 test-results/
 dist/
