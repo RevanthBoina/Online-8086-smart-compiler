@@ -103,3 +103,65 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
+  smoke:
+    name: Verify the deployed compiler
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the live site
+        run: |
+          set -uo pipefail
+          LOWER="https://revanthboina.github.io/Online-8086-smart-compiler"
+          UPPER="https://revanthboina.github.io/Online-8086-Smart-Compiler"
+          failed=0
+
+          check() {
+            local label="$1" url="$2" expect="$3"
+            local code body
+            body=$(mktemp)
+            code=$(curl -sSL --retry 8 --retry-all-errors --retry-delay 10 \
+              --max-time 60 -o "$body" -w '%{http_code}' "$url" || echo 000)
+            local size
+            size=$(wc -c < "$body")
+            echo "$label: HTTP $code, $size bytes, $url"
+            if [ "$code" != "200" ]; then
+              echo "::error title=$label::Expected HTTP 200 from $url but got $code"
+              failed=1
+            elif [ -n "$expect" ] && ! grep -q "$expect" "$body"; then
+              echo "::error title=$label::Response from $url does not contain: $expect"
+              failed=1
+            fi
+            rm -f "$body"
+          }
+
+          # The lowercase slug is this repository's real Pages project path.
+          check "project root" "$LOWER/" "8086 Smart Compiler"
+          check "compile page" "$LOWER/compile/" "Online-8086-smart-compiler/assets/main-"
+          check "compile index" "$LOWER/compile/index.html" "Online-8086-smart-compiler/assets/main-"
+          check "compile html alias" "$LOWER/compile.html" "compile/"
+          check "404 fallback" "$LOWER/404.html" "Online-8086-smart-compiler/assets/main-"
+          check "engine harness" "$LOWER/dev.html" "Renderer harness"
+
+          # Binary assets: check the magic number instead of the body text.
+          wasm=$(mktemp)
+          code=$(curl -sSL --retry 8 --retry-all-errors --retry-delay 10 \
+            --max-time 120 -o "$wasm" -w '%{http_code}' "$LOWER/engine.wasm" || echo 000)
+          if [ "$code" != "200" ] || ! head -c 4 "$wasm" | od -An -c | grep -q '\\0   a   s   m'; then
+            echo "::error title=engine.wasm::HTTP $code, $(wc -c < "$wasm") bytes, magic $(head -c 4 "$wasm" | od -An -c)"
+            failed=1
+          else
+            echo "engine.wasm: HTTP $code, $(wc -c < "$wasm") bytes, valid wasm magic"
+          fi
+          rm -f "$wasm"
+
+          # The mixed-case spelling the brief asks for.
+          code=$(curl -sSL --retry 3 --retry-all-errors --max-time 60 -o /dev/null \
+            -w '%{http_code} %{url_effective}' "$UPPER/compile/" || echo "000 -")
+          echo "mixed-case /compile/: $code"
+
+          if [ "$failed" = "1" ]; then
+            echo "Deployment verification failed."
+            exit 1
+          fi
+          echo "Deployment verified: $LOWER/compile/ is live."
