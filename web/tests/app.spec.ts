@@ -3,9 +3,11 @@ import { expect, test } from '@playwright/test';
 /**
  * Browser integration tests.
  *
- * The Microsoft Playwright browser build is not downloadable inside this
- * sandbox, so these specs cannot execute here; every assertion they make is
- * also covered by the Vitest suite, which loads the same `engine.wasm` bytes.
+ * These run in GitHub Actions against the production bundle, so they exercise
+ * the GitHub Pages base path, the `/compile` entry point and the real
+ * `engine.wasm` fetch. The development sandbox cannot download a browser, so
+ * locally the same behaviour is covered by the Vitest suites, which load the
+ * identical WASM bytes.
  */
 
 test.describe('compiler workspace', () => {
@@ -68,7 +70,8 @@ test.describe('compiler workspace', () => {
     await expect(page.getByTestId('build-summary')).toContainText('Assembly failed');
     const diagnostics = page.getByTestId('diagnostics');
     await expect(diagnostics).toContainText('E3009');
-    await expect(diagnostics).toContainText('line 2, column 1');
+    // The diagnostic points at the offending shift count on line 2.
+    await expect(diagnostics).toContainText('line 2, column 9');
   });
 
   test('a runtime fault is reported with its source line', async ({ page }) => {
