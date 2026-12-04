@@ -131,8 +131,8 @@ export default function App() {
         </div>
       ) : null}
 
-      <div className="workspace-actions"><button className="btn" onClick={() => setPanel(panel ? null : 'CPU')} aria-expanded={panel !== null}> {panel ? 'Close Inspector' : 'Inspector'}</button>
-        {(compiler.diagnostics.some(d => d.severity === 'error') || compiler.runtimeFault || compiler.error) && <button className="btn error-indicator" onClick={() => setPanel('Diagnostics')} role="alert">Errors · View diagnostics</button>}</div>
+      <div className="workspace-actions" aria-live="polite"><button className="btn" onClick={() => setPanel(panel ? null : 'CPU')} aria-expanded={panel !== null}> {panel ? 'Close Inspector' : 'Inspector'}</button>
+        {(compiler.diagnostics.some(d => d.severity === 'error') || compiler.runtimeFault || compiler.error) && <button className="btn error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}</div>
       <main className="layout">
         <section className="column editor-column">
           <div className="panel editor-panel">

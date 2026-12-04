@@ -18,6 +18,6 @@ jobs:
           CARGO_TERM_COLOR=never cargo test --workspace > /tmp/tests.txt 2>&1 || true
           python3 - <<'PY'
           for path in ['/tmp/clippy.txt', '/tmp/tests.txt']:
-              text = open(path).read()[-6000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              text = open(path).read()[-1800:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
               print(f'::warning title={path}::{text}')
           PY

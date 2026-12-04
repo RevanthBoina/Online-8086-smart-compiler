@@ -140,6 +140,23 @@ describe('8086 Smart Compiler workspace', () => {
     expect(register('CX')).toBe('0000');
   });
 
+  it('pauses and resumes cooperative batches and cancels on reset', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV CX, 0FFFFh\nagain: LOOP again\nHLT\n' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
+    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent(/running · [1-9]/));
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Continue');
+    fireEvent.click(screen.getByTestId('control-run'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
+    fireEvent.click(screen.getByTestId('control-reset'));
+    expect(screen.getByTestId('control-run')).toHaveTextContent('Run');
+    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent('ready · 0 steps'));
+  });
+
   it('reset restores the initial machine state', async () => {
     await renderCompiler();
     fireEvent.click(screen.getByTestId('control-assemble'));
