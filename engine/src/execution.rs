@@ -22,7 +22,7 @@ use crate::faults::RuntimeFault;
 
 pub use crate::faults::RuntimeFault as Fault;
 use crate::flags::Flags;
-use crate::instruction::{AssembledInstruction, AssembledProgram};
+use crate::instruction::{AssembledInstruction, AssembledProgram, SymbolInfo};
 use crate::memory::{Memory, MemoryChange};
 use crate::registers::Registers;
 
@@ -98,6 +98,9 @@ pub struct StepRecord {
     pub flags_after: Flags,
     /// Physical bytes actually changed by this instruction.
     pub memory_changes: Vec<MemoryChange>,
+    pub output_len_before: usize,
+    pub exit_code_before: Option<u8>,
+    pub source_revision: u64,
 }
 
 /// Registers whose value differs between two snapshots.
@@ -179,6 +182,8 @@ pub struct ExecutionSession {
     history: VecDeque<StepRecord>,
     history_limit: usize,
     dropped_history: u64,
+    symbols: Vec<SymbolInfo>,
+    revision: u64,
 }
 
 impl ExecutionSession {
@@ -195,7 +200,89 @@ impl ExecutionSession {
             history: VecDeque::new(),
             history_limit: history_limit.max(1),
             dropped_history: 0,
+            symbols: Vec::new(),
+            revision: 0,
         }
+    }
+
+    pub fn with_symbols(program: AssembledProgram, symbols: Vec<SymbolInfo>) -> Self {
+        let mut session = Self::new(program);
+        session.symbols = symbols;
+        session
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Rewind only within the retained history, even after a terminal state.
+    pub fn step_back(&mut self) -> bool {
+        let Some(record) = self.history.pop_back() else {
+            return false;
+        };
+        self.cpu.restore(&record);
+        self.fault = None;
+        self.status = ExecutionStatus::Paused;
+        true
+    }
+
+    /// Attach a new program only when all address boundaries, data and symbols
+    /// remain compatible. Keeping every boundary is conservative but also makes
+    /// retained and discarded history safe without an unbounded trace.
+    pub fn apply_program(
+        &mut self,
+        program: AssembledProgram,
+        symbols: Vec<SymbolInfo>,
+    ) -> Result<(), String> {
+        let old = self.cpu.program();
+        if old.origin != program.origin || old.entry != program.entry {
+            return Err("Program origin or entry point changed".into());
+        }
+        if old.instructions.len() != program.instructions.len()
+            || old
+                .instructions
+                .iter()
+                .zip(&program.instructions)
+                .any(|(a, b)| a.address != b.address || a.size != b.size)
+        {
+            return Err(
+                "Instruction boundaries changed; preserve instruction sizes and addresses".into(),
+            );
+        }
+        if !program
+            .instructions
+            .iter()
+            .any(|instruction| instruction.address == self.cpu.ip)
+        {
+            return Err("Current IP is not an instruction boundary in the new program".into());
+        }
+        if old.data.len() != program.data.len()
+            || old.data.iter().zip(&program.data).any(|(a, b)| {
+                a.address != b.address
+                    || a.size != b.size
+                    || a.directive != b.directive
+                    || a.values != b.values
+            })
+        {
+            return Err("Data declarations or initial values changed".into());
+        }
+        let signature = |items: &[SymbolInfo]| {
+            let mut result: Vec<_> = items
+                .iter()
+                .map(|s| (s.name.to_ascii_uppercase(), s.address, s.kind as u8, s.size))
+                .collect();
+            result.sort();
+            result
+        };
+        if signature(&self.symbols) != signature(&symbols) {
+            return Err("Symbol names, addresses or sizes changed".into());
+        }
+        self.cpu.replace_program(program);
+        self.symbols = symbols;
+        self.revision += 1;
+        self.fault = None;
+        self.status = ExecutionStatus::Paused;
+        Ok(())
     }
 
     pub fn status(&self) -> ExecutionStatus {
@@ -282,7 +369,8 @@ impl ExecutionSession {
         }
 
         match self.cpu.step() {
-            Ok(record) => {
+            Ok(mut record) => {
+                record.source_revision = self.revision;
                 self.status = match self.cpu.status {
                     CpuStatus::Halted => ExecutionStatus::Halted,
                     CpuStatus::Terminated => ExecutionStatus::Terminated,
@@ -365,7 +453,9 @@ impl ExecutionSession {
     pub fn reset(&mut self) {
         let program = self.cpu.program().clone();
         let limit = self.history_limit;
+        let symbols = self.symbols.clone();
         *self = Self::with_history_limit(program, limit);
+        self.symbols = symbols;
     }
 }
 

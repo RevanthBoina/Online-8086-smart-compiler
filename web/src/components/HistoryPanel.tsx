@@ -9,6 +9,8 @@ type Props = {
   onLimit: (limit: number) => void;
   onSelect: (line: number, column: number) => void;
   status: string;
+  revision: number;
+  dirty: boolean;
 };
 
 const LIMIT_OPTIONS = [16, 32, 64, 128, 256];
@@ -25,7 +27,7 @@ function changes(record: StepRecord): string {
 }
 
 /** Bounded execution history, newest last, as reported by the engine. */
-export function HistoryPanel({ history, limit, dropped, onLimit, onSelect, status }: Props) {
+export function HistoryPanel({ history, limit, dropped, onLimit, onSelect, status, revision, dirty }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -73,9 +75,9 @@ export function HistoryPanel({ history, limit, dropped, onLimit, onSelect, statu
                     <td className="mono muted">{index + 1}</td>
                     <td className="mono">{hexAddress(record.address, 4)}</td>
                     <td>
-                      <button type="button" className="history-instruction" onClick={() => onSelect(record.line, record.column)}>
+                      <button type="button" className="history-instruction" disabled={dirty || record.revision !== revision} title={dirty || record.revision !== revision ? 'Location belongs to an earlier source revision' : 'Go to source'} onClick={() => onSelect(record.line, record.column)}>
                         <span className="mnemonic">{record.mnemonic}</span>
-                        <span className="mono muted"> L{record.line}</span>
+                        <span className="mono muted">{dirty || record.revision !== revision ? ` · revision ${record.revision}` : ` L${record.line}`}</span>
                       </button>
                     </td>
                     <td className="mono">

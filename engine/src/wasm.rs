@@ -252,10 +252,62 @@ pub unsafe extern "C" fn engine_assemble(pointer: *const u8, length: usize) -> *
     let result = assemble(&source);
     let payload = serialize::assembly_json(&result);
 
-    let session = result.program.clone().map(ExecutionSession::new);
-    SESSION.with(|slot| *slot.borrow_mut() = session);
+    if let Some(program) = result.program.clone() {
+        let session = ExecutionSession::with_symbols(program, result.symbols.clone());
+        SESSION.with(|slot| *slot.borrow_mut() = Some(session));
+    }
 
     store_result(payload)
+}
+
+/// Assemble and atomically attach compatible source to an existing checkpoint.
+///
+/// # Safety
+/// The pointer must describe a registered source allocation.
+#[no_mangle]
+pub unsafe extern "C" fn engine_apply_source(pointer: *const u8, length: usize) -> *mut u8 {
+    let Some(source) = read_source(pointer, length) else {
+        return error_result("source must be valid UTF-8 read from engine_alloc memory");
+    };
+    let result = assemble(&source);
+    let compatibility = match result.program.clone() {
+        Some(program) => {
+            match with_session(|session| session.apply_program(program, result.symbols.clone())) {
+                Some(outcome) => outcome.err(),
+                None => Some("No execution session is active".to_string()),
+            }
+        }
+        None => None,
+    };
+    let applied = result.program.is_some() && compatibility.is_none();
+    let mut json = serialize::JsonWriter::new();
+    json.raw("{").key("applied").boolean(applied).raw(",");
+    json.key("report")
+        .raw(&serialize::assembly_json(&result))
+        .raw(",");
+    json.key("compatibilityError");
+    match compatibility {
+        Some(message) => {
+            json.string(&message);
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw("}");
+    store_result(json.finish())
+}
+
+/// Restore the state before the latest retained successful instruction.
+#[no_mangle]
+pub extern "C" fn engine_step_back() -> *mut u8 {
+    match with_session(|session| {
+        session.step_back();
+        serialize::session_json(session)
+    }) {
+        Some(payload) => store_result(payload),
+        None => store_result(no_session_json()),
+    }
 }
 
 /// Full session snapshot as JSON (status, IP, registers, flags, fault).

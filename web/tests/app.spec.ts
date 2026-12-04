@@ -107,3 +107,26 @@ test.describe('engine harness', () => {
     await expect(page.locator('#output')).toContainText('"liveAllocations": 0');
   });
 });
+
+test('recovers a fault by editing at the retained checkpoint', async ({ page }) => {
+  const source = 'MOV AX, 8\nMOV CX, 2\nDIV BL\nHLT';
+  await page.goto(`./compile/?src=${encodeURIComponent(source)}`);
+  await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
+  await page.getByTestId('control-assemble').click();
+  await page.getByTestId('control-step').click();
+  await page.getByTestId('control-step').click();
+  await page.getByTestId('control-step').click();
+  await expect(page.getByText(/faulted/)).toBeVisible();
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+  await expect(page.getByTestId('reg-AX')).toContainText('0008');
+  await page.locator('.monaco-editor').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText(source.replace('DIV BL', 'DIV CL'));
+  await expect(page.getByText(/Unapplied changes/)).toBeVisible();
+  await expect(page.getByTestId('reg-AX')).toContainText('0008');
+  await page.getByTestId('control-apply').click();
+  await expect(page.getByTestId('reg-AX')).toContainText('0004');
+  await expect(page.getByText(/halted/)).toBeVisible();
+  await page.getByTestId('control-back').click();
+  await expect(page.getByText(/paused/)).toBeVisible();
+});

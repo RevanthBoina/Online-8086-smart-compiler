@@ -88,10 +88,19 @@ impl Cpu {
         let registers_before = self.registers;
         let flags_before = self.flags;
         let ip_before = self.ip;
+        let output_len_before = self.output.len();
+        let exit_code_before = self.exit_code;
 
         self.fault_location = None;
         if let Err(fault) = self.execute(&instruction) {
             let location = FaultLocation::from_span(instruction.span);
+            self.registers = registers_before;
+            self.flags = flags_before;
+            self.ip = ip_before;
+            self.output.truncate(output_len_before);
+            self.exit_code = exit_code_before;
+            let changes = self.memory.take_changes();
+            self.memory.restore_changes(&changes);
             self.fault_location = Some(location);
             self.status = CpuStatus::Faulted;
             return Err(fault.with_location(Some(location)));
@@ -112,7 +121,34 @@ impl Cpu {
             flags_before,
             flags_after: self.flags,
             memory_changes: self.memory.take_changes(),
+            output_len_before,
+            exit_code_before,
+            source_revision: 0,
         })
+    }
+
+    pub(crate) fn restore(&mut self, record: &StepRecord) {
+        self.memory.restore_changes(&record.memory_changes);
+        self.registers = record.registers_before;
+        self.flags = record.flags_before;
+        self.ip = record.ip_before;
+        self.step_count = self.step_count.saturating_sub(1);
+        self.output.truncate(record.output_len_before);
+        self.exit_code = record.exit_code_before;
+        self.status = CpuStatus::Ready;
+        self.fault_location = None;
+    }
+
+    pub(crate) fn replace_program(&mut self, program: AssembledProgram) {
+        self.instruction_by_address = program
+            .instructions
+            .iter()
+            .enumerate()
+            .map(|(index, instruction)| (instruction.address, index))
+            .collect();
+        self.program = program;
+        self.status = CpuStatus::Ready;
+        self.fault_location = None;
     }
 
     /// Source location attached to the most recent fault.

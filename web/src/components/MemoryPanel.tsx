@@ -60,7 +60,7 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
           <span className="mono muted">
             {hexAddress(memory.address)} – {hexAddress(memory.address + Math.max(0, memory.length - 1))}
           </span>
-          <button type="button" className="btn tiny" onClick={() => onPage(1)}>
+          <button type="button" className="btn tiny" onClick={() => onPage(1)} disabled={memory.address + memory.length >= memory.memorySize}>
             Next →
           </button>
         </div>

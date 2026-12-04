@@ -202,6 +202,7 @@ fn write_memory_changes(json: &mut JsonWriter, changes: &[MemoryChange]) {
 pub fn step_json(record: &StepRecord) -> String {
     let mut json = JsonWriter::with_capacity(1024);
     json.raw("{");
+    json.key("revision").number(record.source_revision).raw(",");
     json.key("address").number(record.address).raw(",");
     json.key("ipBefore").number(record.ip_before).raw(",");
     json.key("ipAfter").number(record.ip_after).raw(",");
@@ -280,6 +281,7 @@ pub fn session_json(session: &ExecutionSession) -> String {
     json.key("status")
         .string(session.status().as_str())
         .raw(",");
+    json.key("revision").number(session.revision()).raw(",");
     json.key("ip").number(session.ip()).raw(",");
     json.key("stepCount").number(session.step_count()).raw(",");
     json.key("resumable")

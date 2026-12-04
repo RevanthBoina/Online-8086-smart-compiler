@@ -80,6 +80,21 @@ describe('engine ABI v2', () => {
     engine.dispose();
   });
 
+  it('preserves a checkpoint on failed assembly and rejects incompatible edits', async () => {
+    const engine = await realEngine();
+    engine.assemble('MOV AX, 8\nMOV CX, 2\nDIV BL\nHLT');
+    engine.run(10);
+    expect(engine.sessionState().fault?.kind).toBe('division-error');
+    expect(engine.assemble('MOV AX, [').success).toBe(false);
+    expect(engine.sessionState().registers.ax).toBe(8);
+    expect(engine.applySource('MOV AX, 8\nMOV CX, 2\nNOP\nHLT').applied).toBe(false);
+    expect(engine.sessionState().registers.ax).toBe(8);
+    expect(engine.applySource('MOV AX, 8\nMOV CX, 2\nDIV CL\nHLT').applied).toBe(true);
+    expect(engine.run(10).registers.ax).toBe(4);
+    expect(engine.stepBack().status).toBe('paused');
+    engine.dispose();
+  });
+
   it('steps one real instruction at a time', async () => {
     const engine = await realEngine();
     engine.assemble('MOV AX, 5\nADD AX, 10\nHLT');
