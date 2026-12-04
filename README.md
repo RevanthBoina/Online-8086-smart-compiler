@@ -6,7 +6,7 @@ compiled to WebAssembly; the UI is React + TypeScript + Monaco. There is no
 backend and no JavaScript re-implementation of the machine: every register,
 flag, memory byte and diagnostic on screen comes from the Rust engine.
 
-- Compiler: <https://revanthboina.github.io/Online-8086-Smart-Compiler/compile/>
+- Compiler: <https://revanthboina.github.io/Online-8086-smart-compiler/compile/>
 - Source: <https://github.com/RevanthBoina/Online-8086-Smart-compiler>
 
 ## Status
@@ -58,9 +58,9 @@ static host without SPA fallback — can serve every route as a file:
 
 | URL | File | Purpose |
 | --- | --- | --- |
-| `/Online-8086-Smart-Compiler/` | `dist/index.html` | redirects to `compile/` |
-| `/Online-8086-Smart-Compiler/compile` and `…/compile/` | `dist/compile/index.html` | the compiler |
-| `/Online-8086-Smart-Compiler/dev.html` | `dist/dev.html` | headless engine harness used by Playwright |
+| `/Online-8086-smart-compiler/` | `dist/index.html` | redirects to `compile/` |
+| `/Online-8086-smart-compiler/compile` and `…/compile/` | `dist/compile/index.html` | the compiler |
+| `/Online-8086-smart-compiler/dev.html` | `dist/dev.html` | headless engine harness used by Playwright |
 | anything else | `dist/404.html` | re-serves the compiler |
 
 `npm run dev` serves the app at `/compile` as well, but the tests deliberately
@@ -553,10 +553,10 @@ documented JSON fields.
 `.github/workflows/deploy.yml` runs on pushes to `main` (and manually). It
 installs Rust 1.88 with the WASM target, npm dependencies, runs formatting,
 Clippy, Rust tests, frontend unit tests and the Playwright suite, builds the
-production bundle with `VITE_BASE=/Online-8086-Smart-Compiler/`, then deploys
+production bundle with `VITE_BASE=/Online-8086-smart-compiler/`, then deploys
 `dist/` with `actions/configure-pages`, `actions/upload-pages-artifact` and
 `actions/deploy-pages` using `pages: write` and `id-token: write`.
 
 The deployed compiler is
-<https://revanthboina.github.io/Online-8086-Smart-Compiler/compile/>.
+<https://revanthboina.github.io/Online-8086-smart-compiler/compile/>.
 

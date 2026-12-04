@@ -55,7 +55,7 @@ jobs:
           test -f dist/404.html
           test -f dist/engine.wasm
           test -f dist/.nojekyll
-          grep -q '/Online-8086-Smart-Compiler/assets/' dist/compile/index.html
+          grep -q '/Online-8086-smart-compiler/assets/' dist/compile/index.html
       - name: Upload production bundle
         uses: actions/upload-artifact@v4
         with:
@@ -88,7 +88,7 @@ jobs:
       - name: Serve the production bundle
         run: |
           npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
-          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-Smart-Compiler/
+          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-smart-compiler/
       - name: Playwright tests against the production build
         run: npx playwright test
         env:
