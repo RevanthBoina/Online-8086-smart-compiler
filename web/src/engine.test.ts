@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ABI_VERSION, Engine, EngineError, engineFromBytes, loadEngine } from './engine';
+import { ABI_VERSION, ENGINE_WASM_URL, Engine, EngineError, engineFromBytes, loadEngine } from './engine';
 import { wasmBytes, stubWasmFetch } from '../tests/setup';
 
 async function realEngine(): Promise<Engine> {
@@ -30,6 +30,11 @@ describe('engine module', () => {
       exports: { engine_abi_version: () => ABI_VERSION, memory: new WebAssembly.Memory({ initial: 1 }) },
     } as unknown as WebAssembly.Instance;
     expect(() => Engine.fromInstance(fake)).toThrow(/missing engine_alloc/);
+  });
+
+  it('does not request the unversioned public engine URL', () => {
+    expect(ENGINE_WASM_URL).not.toBe(`${import.meta.env.BASE_URL}engine.wasm`);
+    expect(ENGINE_WASM_URL).toMatch(/engine(?:-[\w-]+)?\.wasm/);
   });
 
   it('loads through fetch when the WASM URL resolves', async () => {

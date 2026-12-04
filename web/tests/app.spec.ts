@@ -32,6 +32,22 @@ test.describe('compiler workspace', () => {
     expect(failedRequests, failedRequests.join('\n')).toEqual([]);
   });
 
+  test('ignores a stale unversioned WASM asset', async ({ page }) => {
+    let legacyRequested = false;
+    let fingerprintedRequested = false;
+    await page.route('**/engine.wasm', async route => {
+      legacyRequested = true;
+      await route.fulfill({ status: 200, contentType: 'application/wasm', body: 'stale engine' });
+    });
+    page.on('request', request => {
+      if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url())) fingerprintedRequested = true;
+    });
+    await page.goto('./compile/');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    expect(fingerprintedRequested).toBe(true);
+    expect(legacyRequested).toBe(false);
+  });
+
   test('assembles, runs and reaches the canonical final state', async ({ page }) => {
     await page.goto('./compile/');
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');

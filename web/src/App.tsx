@@ -137,7 +137,8 @@ export default function App() {
           <strong>The WebAssembly engine could not start ({compiler.connection.reason}).</strong>
           <p>{compiler.connection.message}</p>
           <p className="mono small">
-            Run <code>npm run build:wasm</code> and reload. The editor stays usable, but nothing can be assembled or executed without the Rust module.
+            Refresh the page and check your connection. The editor stays usable, but execution requires the Rust module.
+            {import.meta.env.DEV ? <> For local development, run <code>npm run build:wasm</code>.</> : null}
           </p>
         </div>
       ) : null}
