@@ -233,6 +233,20 @@ describe('8086 Smart Compiler workspace', () => {
     expect(screen.getByText(/AX:0005/)).toBeInTheDocument();
   });
 
+  it('shows Rust DOS output and termination in the selected panel', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: "MOV DX, OFFSET msg\nMOV AH, 09h\nINT 21h\nMOV AX, 4C00h\nINT 21h\nmsg: DB 'Hello from 8086!$'" } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getByText(/terminated \(exit 0\)/)).toBeInTheDocument());
+    expect(screen.queryByText('Hello from 8086!')).not.toBeInTheDocument();
+    openPanel('Output');
+    expect(screen.getByText('Hello from 8086!')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('control-reset'));
+    expect(screen.queryByText('Hello from 8086!')).not.toBeInTheDocument();
+  });
+
   it('loads a different example program', async () => {
     await renderCompiler();
     fireEvent.change(screen.getByLabelText('Load an example program'), { target: { value: 'loop' } });

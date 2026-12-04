@@ -61,6 +61,12 @@ describe('engine ABI v2', () => {
     engine.dispose();
   });
 
+  it('accepts empty source without violating allocation lengths', async () => {
+    const engine = await realEngine();
+    expect(engine.assemble('').success).toBe(true);
+    engine.dispose();
+  });
+
   it('returns real diagnostics with source locations', async () => {
     const engine = await realEngine();
     const report = engine.assemble('MOV AX, 1\nSHL AX, 2');

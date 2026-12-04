@@ -83,3 +83,40 @@ fn dos_output_termination_and_reset() {
     s.run(1);
     assert_eq!(s.fault().unwrap().kind(), "unsupported-interrupt");
 }
+
+#[test]
+fn rotation_carry_and_word_memory_shift() {
+    let s = halted("MOV AL, 80h\nSHL AL, 1\nMOV BL, 80h\nRCL BL, 1\nHLT");
+    assert_eq!(s.registers().bx, 1);
+    assert!(s.flags().carry);
+    assert!(s.flags().overflow);
+    let s = halted("MOV WORD PTR [40h], 8001h\nSHR WORD PTR [40h], 1\nHLT");
+    assert_eq!(s.memory().read_word(0, 0x40), 0x4000);
+    assert!(s.flags().carry);
+    assert!(s.flags().overflow);
+    let s = halted("MOV AL, 1\nSHR AL, 1\nMOV BL, 0\nRCR BL, 1\nHLT");
+    assert_eq!(s.registers().bx, 0x80);
+    assert!(s.flags().overflow);
+}
+
+#[test]
+fn word_division_and_stack_segment_are_real_memory() {
+    let s = halted("MOV DX, 1\nMOV AX, 0\nMOV BX, 2\nDIV BX\nHLT");
+    assert_eq!((s.registers().ax, s.registers().dx), (0x8000, 0));
+    let s = halted("MOV AX, 1000h\nMOV SS, AX\nMOV SP, 1\nMOV BX, 1234h\nPUSH BX\nPOP CX\nHLT");
+    assert_eq!(s.registers().sp, 1);
+    assert_eq!(s.registers().cx, 0x1234);
+    assert_eq!(s.memory().read_byte(0x1000, 0xffff), 0x34);
+    assert_eq!(s.memory().read_byte(0x1000, 0), 0x12);
+}
+
+#[test]
+fn dos_character_output_and_unimplemented_function_fault() {
+    let mut s = session("MOV DL, 41h\nMOV AH, 02h\nINT 21h\nMOV AX, 4C07h\nINT 21h");
+    assert_eq!(s.run(10), ExecutionStatus::Terminated);
+    assert_eq!(s.cpu().output, "A");
+    assert_eq!(s.cpu().exit_code, Some(7));
+    let mut s = session("MOV AH, 01h\nINT 21h");
+    assert_eq!(s.run(10), ExecutionStatus::Faulted);
+    assert_eq!(s.fault().unwrap().kind(), "unsupported-dos-function");
+}

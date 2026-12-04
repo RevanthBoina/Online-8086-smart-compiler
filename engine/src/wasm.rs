@@ -527,6 +527,19 @@ mod allocation_safety_tests {
     use super::*;
 
     #[test]
+    fn rejected_result_deallocation_keeps_ownership_until_replacement() {
+        engine_reset_allocator();
+        let result = engine_session_state();
+        assert_eq!(engine_live_allocations(), 1);
+        engine_dealloc(result, 1);
+        assert_eq!(engine_live_allocations(), 1);
+        let _next = engine_session_state();
+        assert_eq!(engine_live_allocations(), 1);
+        engine_reset_allocator();
+        assert_eq!(engine_live_allocations(), 0);
+    }
+
+    #[test]
     fn rejects_bad_lengths_and_unknown_pointers_without_freeing() {
         engine_reset_allocator();
         let ptr = engine_alloc(8);
