@@ -557,6 +557,19 @@ production bundle with `VITE_BASE=/Online-8086-smart-compiler/`, then deploys
 `dist/` with `actions/configure-pages`, `actions/upload-pages-artifact` and
 `actions/deploy-pages` using `pages: write` and `id-token: write`.
 
+Two jobs then check the deployment itself:
+
+- `Verify the deployed compiler` fetches the published URLs over HTTP and
+  asserts the pages, the `engine.wasm` magic bytes and its size.
+- `Open the deployed compiler in a browser` runs `web/tests/live.spec.ts`
+  against the real URL. That spec (skipped locally unless `LIVE_BASE_URL` is
+  set) loads the page, asserts the header reports **Rust engine · WebAssembly /
+  ABI v2**, clicks **Assemble** and **Run**, reads AX=000F, BX=000A, CX=000F and
+  PF=1 out of the register and flag panels, reloads to prove refresh safety, and
+  checks the root redirect, the harness page and the engine module. It fails on
+  any failed JS/CSS/WASM request or console error, so a green run means the
+  deployed bundle really executed the Rust engine in a browser.
+
 The deployed compiler is
 <https://revanthboina.github.io/Online-8086-smart-compiler/compile/>.
 
