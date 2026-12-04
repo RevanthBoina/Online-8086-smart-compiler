@@ -96,6 +96,7 @@ test.describe('engine harness', () => {
     await page.goto('./dev.html');
     await expect(page.locator('#output')).toContainText('"ax": 15');
     await expect(page.locator('#output')).toContainText('"status": "halted"');
-    await expect(page.locator('#output')).toContainText('"liveAllocations": 1');
+    // The host frees each result inside the call, so nothing stays allocated.
+    await expect(page.locator('#output')).toContainText('"liveAllocations": 0');
   });
 });
