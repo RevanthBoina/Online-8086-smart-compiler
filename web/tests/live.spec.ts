@@ -65,9 +65,17 @@ test.describe('deployed compiler', () => {
     // matters is the outcome: a visitor who opens the project root ends up in
     // a working compiler, not on a dead end.
     await page.goto(`${live}/`);
-    await page.waitForURL(/\/compile\/?$/, { timeout: 20000 }).catch(async () => {
-      await page.getByRole('link', { name: /continue to \/compile\// }).click();
-    });
+    const landed = await page
+      .waitForURL(/\/compile\/?$/, { timeout: 20000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!landed) {
+      // Only a browser that blocked both redirect paths still shows the link.
+      const link = page.getByRole('link', { name: /continue to \/compile\// });
+      await expect(link).toBeVisible();
+      await link.click();
+      await page.waitForURL(/\/compile\/?$/, { timeout: 20000 });
+    }
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v2');
     await expect(page.getByTestId('control-assemble')).toBeVisible();
 
