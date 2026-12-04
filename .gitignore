@@ -1,0 +1,8 @@
+node_modules/
+dist/
+target/
+web/public/engine.wasm
+playwright-report/
+test-results/
+
+*.tsbuildinfo
