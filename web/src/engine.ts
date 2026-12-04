@@ -1,12 +1,12 @@
 /**
- * Host side of the Rust engine's WebAssembly boundary (ABI v2).
+ * Host side of the Rust engine's WebAssembly boundary (ABI v3).
  *
  * Every value shown in the UI comes from these calls. Nothing is computed or
  * remembered here beyond calling the module: the client only frames requests
  * and decodes the JSON payloads documented in `engine/src/wasm.rs`.
  */
 
-export const ABI_VERSION = 2;
+export const ABI_VERSION = 3;
 
 export type ExecutionStatus =
   | 'ready'

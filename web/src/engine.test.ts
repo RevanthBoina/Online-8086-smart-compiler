@@ -34,7 +34,7 @@ describe('engine module', () => {
 
   it('loads through fetch when the WASM URL resolves', async () => {
     const engine = await loadEngineWithFetch();
-    expect(engine.abiVersion).toBe(2);
+    expect(engine.abiVersion).toBe(3);
     expect(engine.memorySize).toBe(0x10_0000);
     expect(engine.hardStepLimit).toBe(1_000_000);
   });
@@ -50,7 +50,7 @@ async function loadEngineWithFetch(): Promise<Engine> {
   }
 }
 
-describe('engine ABI v2', () => {
+describe('engine ABI v3', () => {
   it('assembles source through the Rust assembler', async () => {
     const engine = await realEngine();
     const report = engine.assemble('MOV AX, 5\nMOV BX, 10\nADD AX, BX\nMOV CX, AX\nHLT');

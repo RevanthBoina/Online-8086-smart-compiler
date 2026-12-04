@@ -143,6 +143,7 @@ export default function App() {
       ) : null}
 
       <div className="workspace-actions" aria-live="polite"><button className="btn" onClick={() => setPanel(panel ? null : 'CPU')} aria-expanded={panel !== null}> {panel ? 'Close Inspector' : 'Inspector'}</button>
+        {compiler.error && <span className="compatibility-error" role="alert">{compiler.error}</span>}
         {(compiler.diagnostics.some(d => d.severity === 'error') || compiler.runtimeFault || compiler.error) && <button className="btn error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}</div>
       <main className="layout">
         <section className="column editor-column">

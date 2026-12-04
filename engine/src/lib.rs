@@ -34,7 +34,7 @@ pub use registers::Registers;
 ///
 /// Version 2 replaced the ABI-v1 connectivity probe with the full
 /// assemble/execute/step interface in [`crate::wasm`].
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 /// A dependency-free WASM export used by the frontend to verify the engine loaded.
 #[no_mangle]
@@ -48,6 +48,6 @@ pub mod wasm;
 mod tests {
     #[test]
     fn exports_expected_abi_version() {
-        assert_eq!(super::engine_abi_version(), 2);
+        assert_eq!(super::engine_abi_version(), 3);
     }
 }

@@ -1,6 +1,6 @@
 //! The WebAssembly boundary between the Rust engine and the browser UI.
 //!
-//! ## Contract (ABI v2)
+//! ## Contract (ABI v3)
 //!
 //! The host owns every allocation. Calls that return JSON follow the same
 //! pattern:

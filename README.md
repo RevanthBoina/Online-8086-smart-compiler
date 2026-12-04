@@ -23,7 +23,7 @@ flag, memory byte and diagnostic on screen comes from the Rust engine.
 | Stack, near calls, shifts/rotates, MUL/DIV, limited DOS interrupts | Implemented |
 | Bounded execution history and step deltas | Implemented |
 | Monaco editor, diagnostics, registers, flags, memory, history UI | Implemented |
-| Browser ↔ Rust boundary | ABI v2 JSON interface over WASM |
+| Browser ↔ Rust boundary | ABI v3 JSON interface over WASM |
 | GitHub Pages deployment of `/compile` | Implemented (`.github/workflows/deploy.yml`) |
 | Machine-code encoder / binary export | Not yet |
 
@@ -87,9 +87,9 @@ engine/
     execution.rs      Execution sessions, bounded runs, history, deltas
     faults.rs         Runtime faults with source locations
     serialize.rs      JSON contract for the browser boundary
-    wasm.rs           Inspectable WASM ABI v2 exports and allocation rules
+    wasm.rs           Inspectable WASM ABI v3 exports and allocation rules
   tests/
-    abi.rs            ABI v2 tests driving the exported boundary byte-for-byte
+    abi.rs            ABI v3 tests driving the exported boundary byte-for-byte
     assembler.rs      Integration tests, including the required programs
     execution.rs      Interpreter and execution-session integration tests
 web/
@@ -460,9 +460,9 @@ features stay distinguishable.
   written and wired up but verified locally only through the Vitest suites,
   which exercise the same `engine.wasm` and the same host code.
 
-## WebAssembly boundary (ABI v2)
+## WebAssembly boundary (ABI v3)
 
-ABI v1 was a single `engine_abi_version()` probe. ABI v2 keeps that export (it
+ABI v1 was a single `engine_abi_version()` probe. ABI v3 keeps that export (it
 now returns `2`) and adds a JSON interface. The Rust side lives in
 `engine/src/wasm.rs` and is described by `engine/src/serialize.rs`; the host side
 is `web/src/engine.ts`.
@@ -557,7 +557,7 @@ Two jobs then check the deployment itself:
 - `Open the deployed compiler in a browser` runs `web/tests/live.spec.ts`
   against the real URL. That spec (skipped locally unless `LIVE_BASE_URL` is
   set) loads the page, asserts the header reports **Rust engine · WebAssembly /
-  ABI v2**, clicks **Assemble** and **Run**, reads AX=000F, BX=000A, CX=000F and
+  ABI v3**, clicks **Assemble** and **Run**, reads AX=000F, BX=000A, CX=000F and
   PF=1 out of the register and flag panels, reloads to prove refresh safety, and
   checks the root redirect, the harness page and the engine module. It fails on
   any failed JS/CSS/WASM request or console error, so a green run means the

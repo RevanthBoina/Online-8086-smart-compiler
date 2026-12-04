@@ -72,3 +72,5 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 .mem-byte.changed { background:var(--interactive); color:#fff; opacity:1; }
 .mem-ascii { width:16ch; white-space:pre; }
 .history-instruction:disabled { color:var(--muted); cursor:not-allowed; }
+
+.compatibility-error { color:var(--danger); font-size:12px; align-self:center; }
