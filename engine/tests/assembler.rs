@@ -721,3 +721,22 @@ fn huge_symbol_addends_do_not_overflow() {
         .iter()
         .any(|diagnostic| diagnostic.code == codes::IMMEDIATE_RANGE));
 }
+
+#[test]
+fn resolved_memory_preserves_layout_displacement_width() {
+    let assembled = program(
+        "value: DB 0\nMOV AX, [BX]\nMOV AX, [BP]\nMOV AX, [BX+127]\nMOV AX, [BX+128]\nMOV AX, [BX+value]\nMOV AX, [value]",
+    );
+    let widths: Vec<u8> = assembled
+        .instructions
+        .iter()
+        .map(|instruction| match &instruction.operands[1] {
+            ResolvedOperand::Memory {
+                displacement_bytes,
+                ..
+            } => *displacement_bytes,
+            _ => panic!("expected memory operand"),
+        })
+        .collect();
+    assert_eq!(widths, [0, 1, 1, 2, 2, 2]);
+}

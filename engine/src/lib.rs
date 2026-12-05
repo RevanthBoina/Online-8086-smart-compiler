@@ -2,11 +2,12 @@
 //!
 //! The crate implements the lexer, parser, symbol table and two-pass
 //! assembler, plus a stepwise interpreter for the assembled instruction IR.
-//! It does not emit machine-code bytes and is independent of the browser UI.
+//! It emits flat 8086 machine code and is independent of the browser UI.
 
 pub mod assembler;
 pub mod cpu;
 pub mod diagnostics;
+pub mod encoder;
 pub mod execute;
 pub mod execution;
 pub mod faults;

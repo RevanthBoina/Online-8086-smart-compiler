@@ -529,6 +529,8 @@ pub enum ResolvedOperand {
         displacement: i32,
         /// Present only for direct `[disp16]` operands.
         direct_address: Option<u16>,
+        /// Number of displacement bytes reserved during layout.
+        displacement_bytes: u8,
         default_segment: Register,
     },
 }

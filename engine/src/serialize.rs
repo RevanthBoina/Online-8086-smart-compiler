@@ -573,3 +573,59 @@ pub fn entry_of(program: &AssembledProgram) -> u16 {
 
 /// Origin constant re-exported so the UI can label address zero.
 pub const MEMORY_ORIGIN: u16 = ORIGIN;
+
+/// Encode results use hexadecimal strings to keep the JSON payload compact.
+pub fn encoding_json(result: &crate::encoder::EncodedProgram) -> String {
+    fn hex(bytes: &[u8]) -> String {
+        use std::fmt::Write;
+        let mut text = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            write!(text, "{byte:02X}").unwrap();
+        }
+        text
+    }
+    let mut json = JsonWriter::new();
+    json.raw("{").key("success").boolean(true).raw(",");
+    json.key("origin").number(result.origin).raw(",");
+    json.key("entry").number(result.entry).raw(",");
+    json.key("codeSize").number(result.code_size).raw(",");
+    json.key("dataSize").number(result.data_size).raw(",");
+    json.key("hex").string(&hex(&result.bytes)).raw(",");
+    json.key("instructions").raw("[");
+    for (index, instruction) in result.instructions.iter().enumerate() {
+        if index != 0 {
+            json.raw(",");
+        }
+        json.raw("{")
+            .key("address")
+            .number(instruction.address)
+            .raw(",");
+        json.key("mnemonic")
+            .string(instruction.mnemonic.name())
+            .raw(",");
+        json.key("line").number(instruction.span.line).raw(",");
+        json.key("column").number(instruction.span.column).raw(",");
+        json.key("length").number(instruction.span.length).raw(",");
+        json.key("hex").string(&hex(&instruction.bytes)).raw(",");
+        json.key("opcode").number(instruction.bytes[0]).raw(",");
+        json.key("modrmOffset");
+        if let Some(offset) = instruction.modrm_offset {
+            json.number(offset);
+        } else {
+            json.raw("null");
+        }
+        json.raw(",").key("fields").raw("[");
+        for (index, field) in instruction.fields.iter().enumerate() {
+            if index != 0 {
+                json.raw(",");
+            }
+            json.raw("{").key("kind").string(field.kind).raw(",");
+            json.key("offset").number(field.offset).raw(",");
+            json.key("width").number(field.width).raw(",");
+            json.key("value").number(field.value).raw("}");
+        }
+        json.raw("]}");
+    }
+    json.raw("]}");
+    json.finish()
+}

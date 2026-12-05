@@ -1155,6 +1155,7 @@ impl<'a> Resolver<'a> {
                         index: memory.index,
                         displacement: value.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         direct_address,
+                        displacement_bytes: effective_address_bytes(memory) as u8,
                         default_segment: memory.default_segment(),
                     });
                 }
