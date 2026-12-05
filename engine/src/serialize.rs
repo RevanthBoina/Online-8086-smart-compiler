@@ -601,7 +601,7 @@ pub fn encoding_json(result: &crate::encoder::EncodedProgram) -> String {
             .number(instruction.address)
             .raw(",");
         json.key("mnemonic")
-            .string(instruction.mnemonic.name())
+            .string(instruction.mnemonic.as_str())
             .raw(",");
         json.key("line").number(instruction.span.line).raw(",");
         json.key("column").number(instruction.span.column).raw(",");

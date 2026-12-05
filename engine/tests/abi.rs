@@ -321,3 +321,26 @@ fn the_boundary_does_not_leak_allocations() {
     engine_reset_allocator();
     assert_eq!(engine_live_allocations(), 0);
 }
+
+#[test]
+fn encoding_is_non_mutating_and_reports_binary() {
+    use assembly_engine::wasm::engine_encode;
+    engine_reset_allocator();
+    let _ = assemble("MOV AX, 1234h\nHLT");
+    let before = read_result(engine_session_state());
+    let source =
+        b"MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h";
+    let ptr = engine_alloc(source.len());
+    let output = unsafe {
+        std::ptr::copy_nonoverlapping(source.as_ptr(), ptr, source.len());
+        let output = read_result(engine_encode(ptr, source.len()));
+        engine_dealloc(ptr, source.len());
+        output
+    };
+    assert!(
+        output.contains("\"hex\":\"B8341289C301D8F4ABCD3412\""),
+        "{output}"
+    );
+    assert_eq!(before, read_result(engine_session_state()));
+    engine_reset_allocator();
+}
