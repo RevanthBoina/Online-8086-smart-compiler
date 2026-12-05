@@ -13,5 +13,5 @@ jobs:
         run: |
           cargo fmt --all -- --check > /tmp/fmt 2>&1 || true
           cargo test --workspace > /tmp/test 2>&1 || true
-          python3 -c 'print("::warning::" + open("/tmp/test").read().replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))'
+          python3 -c 'print("::warning::" + "".join(open("/tmp/test").readlines()[-45:]).replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))'
           python3 -c 'print("::warning::" + open("/tmp/fmt").read().replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D"))' 

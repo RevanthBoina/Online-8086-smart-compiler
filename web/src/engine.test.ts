@@ -56,6 +56,20 @@ async function loadEngineWithFetch(): Promise<Engine> {
 }
 
 describe('engine ABI v4', () => {
+  it('encodes a golden image without changing the session', async () => {
+    const engine = await realEngine();
+    engine.assemble('MOV AX, 1\nHLT');
+    engine.step();
+    const before = engine.sessionState();
+    const image = engine.encode('MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h');
+    expect(Array.from(image.bytes)).toEqual([0xb8, 0x34, 0x12, 0x89, 0xc3, 0x01, 0xd8, 0xf4, 0xab, 0xcd, 0x34, 0x12]);
+    expect(image).toMatchObject({ origin: 0, entry: 0, codeSize: 8, dataSize: 4 });
+    expect(engine.sessionState()).toEqual(before);
+    expect(() => engine.encode('MOV AX, unknown_symbol')).toThrow();
+    expect(engine.sessionState()).toEqual(before);
+    engine.dispose();
+  });
+
   it('assembles source through the Rust assembler', async () => {
     const engine = await realEngine();
     const report = engine.assemble('MOV AX, 5\nMOV BX, 10\nADD AX, BX\nMOV CX, AX\nHLT');
