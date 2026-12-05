@@ -2,7 +2,7 @@
 use crate::diagnostics::Span;
 use crate::instruction::{
     AssembledInstruction, AssembledProgram, Mnemonic as M, Register as R, ResolvedDataValue as D,
-    ResolvedOperand as O, Size,
+    ResolvedOperand as O, Size, SourceValue,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,7 @@ pub struct EncodedProgram {
     pub code_size: u32,
     pub data_size: u32,
     pub instructions: Vec<EncodedInstruction>,
+    pub source_values: Vec<SourceValue>,
 }
 
 fn reg(r: R) -> Option<u8> {
@@ -458,5 +459,12 @@ pub fn encode(program: &AssembledProgram) -> Result<EncodedProgram, EncodingErro
         code_size,
         data_size,
         instructions,
+        source_values: program
+            .instructions
+            .iter()
+            .flat_map(|i| i.source_values.iter())
+            .chain(program.data.iter().flat_map(|d| d.source_values.iter()))
+            .cloned()
+            .collect(),
     })
 }

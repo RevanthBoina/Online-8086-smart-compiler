@@ -626,6 +626,18 @@ pub fn encoding_json(result: &crate::encoder::EncodedProgram) -> String {
         }
         json.raw("]}");
     }
+    json.raw("],").key("sourceValues").raw("[");
+    for (index, value) in result.source_values.iter().enumerate() {
+        if index != 0 {
+            json.raw(",");
+        }
+        json.raw("{").key("line").number(value.span.line).raw(",");
+        json.key("column").number(value.span.column).raw(",");
+        json.key("length").number(value.span.length).raw(",");
+        json.key("value").number(value.value).raw(",");
+        json.key("width").number(value.size.bits()).raw(",");
+        json.key("address").boolean(value.address).raw("}");
+    }
     json.raw("]}");
     json.finish()
 }

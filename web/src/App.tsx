@@ -9,7 +9,8 @@ import { MemoryPanel } from './components/MemoryPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { MachinePanel } from './components/MachinePanel';
-import type { MachineImage } from './engine';
+import type { MachineImage, SourceValue } from './engine';
+import { ValueInspector } from './components/ValueInspector';
 import { examples } from './examples';
 import { registerAssemblyLanguage, setExecutedMnemonics, LANGUAGE_ID } from './assemblyLanguage';
 import { useCompiler } from './useCompiler';
@@ -39,6 +40,8 @@ export default function App() {
   const [panel, setPanel] = useState<string | null>(null);
   const [machine, setMachine] = useState<{ source: string; image: MachineImage } | null>(null);
   const [machineError, setMachineError] = useState<string | null>(null);
+  const [sourceValue, setSourceValue] = useState<{ source: string; value: SourceValue; original: string } | null>(null);
+  const [sourceValueError, setSourceValueError] = useState<string | null>(null);
   const refreshMachine = () => {
     if (!compiler.engine) return;
     try { setMachine({ source: compiler.source, image: compiler.engine.encode(compiler.source) }); setMachineError(null); }
@@ -119,6 +122,18 @@ export default function App() {
     editor.focus();
   }, []);
 
+  const inspectSourceValue = () => {
+    const position = editorRef.current?.getPosition();
+    if (!position || !compiler.engine) return;
+    try {
+      const image = compiler.engine.encode(compiler.source);
+      const value = image.sourceValues.find(item => item.line === position.lineNumber && position.column >= item.column && position.column < item.column + item.length);
+      if (!value) { setSourceValue(null); setSourceValueError('Place the cursor on a resolved numeric expression.'); return; }
+      const original = compiler.source.split('\n')[value.line - 1]?.slice(value.column - 1, value.column - 1 + value.length) ?? '';
+      setSourceValue({ source: compiler.source, value, original }); setSourceValueError(null);
+    } catch (error) { setSourceValue(null); setSourceValueError(error instanceof Error ? error.message : String(error)); }
+  };
+
   const loadExample = (id: string) => {
     const example = examples.find(candidate => candidate.id === id) ?? examples[0];
     setSelectedExample(example.id);
@@ -172,6 +187,9 @@ export default function App() {
                     {selectedExample === '' ? <option value="">Custom source</option> : null}
                   </select>
                 </label>
+                <button type="button" className="btn tiny" disabled={!compiler.engine} onClick={inspectSourceValue}>Inspect value at cursor</button>
+                {sourceValue?.source === compiler.source && <ValueInspector key={`${sourceValue.value.line}:${sourceValue.value.column}:${sourceValue.original}`} label="Source expression" value={sourceValue.value.value} width={sourceValue.value.width} address={sourceValue.value.address} original={sourceValue.original}>{sourceValue.original}</ValueInspector>}
+                {sourceValueError && <span role="status">{sourceValueError}</span>}
                 <button type="button" className="btn tiny" onClick={clearEditor}>
                   Clear
                 </button>

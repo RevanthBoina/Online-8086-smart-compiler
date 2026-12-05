@@ -94,7 +94,7 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
                     data-testid={`mem-${hexAddress(address)}`}
                   >
                     <ValueInspector label={`Memory ${hexAddress(address)}`} value={byte} width={8}>{hexByte(byte)}</ValueInspector>
-                    {index + 1 < row.bytes.length && <ValueInspector label={`Word at ${hexAddress(address)}`} value={byte + row.bytes[index + 1] * 256} width={16}>⁽ʷ⁾</ValueInspector>}
+                    {address + 1 < memory.address + memory.bytes.length && <ValueInspector label={`Word at ${hexAddress(address)}`} value={byte + memory.bytes[address + 1 - memory.address] * 256} width={16}>⁽ʷ⁾</ValueInspector>}
                   </span>
                 );
               })}

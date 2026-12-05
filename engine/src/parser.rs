@@ -253,8 +253,12 @@ impl Parser<'_> {
 
             let value = match self.current_kind().clone() {
                 TokenKind::Number(number) => {
+                    let number_span = self.current().span;
                     self.advance();
-                    Some(DataValue::Integer(sign * number))
+                    Some(DataValue::Integer(
+                        sign * number,
+                        value_start.merge(number_span),
+                    ))
                 }
                 TokenKind::Question => {
                     if sign < 0 {

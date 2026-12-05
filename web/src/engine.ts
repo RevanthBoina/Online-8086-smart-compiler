@@ -74,7 +74,8 @@ export type AssemblyReport = {
 
 export type MachineField = { kind: 'immediate' | 'displacement' | 'relative' | 'address'; offset: number; width: 8 | 16; value: number };
 export type MachineInstruction = { address: number; mnemonic: string; line: number; column: number; length: number; bytes: Uint8Array; opcode: number; modrmOffset: number | null; fields: MachineField[] };
-export type MachineImage = { origin: number; entry: number; codeSize: number; dataSize: number; bytes: Uint8Array; instructions: MachineInstruction[] };
+export type SourceValue = { line: number; column: number; length: number; value: number; width: 8 | 16; address: boolean };
+export type MachineImage = { sourceValues: SourceValue[]; origin: number; entry: number; codeSize: number; dataSize: number; bytes: Uint8Array; instructions: MachineInstruction[] };
 
 function decodeHex(value: unknown): Uint8Array {
   if (typeof value !== 'string' || !/^(?:[0-9a-fA-F]{2})*$/.test(value) || value.length > 131072) throw new EngineError('corrupt', 'Invalid machine-code bytes.');
@@ -105,7 +106,14 @@ function decodeImage(payload: unknown): MachineImage {
     });
     return { address: i.address, line: i.line, column: i.column, length: i.length, mnemonic: i.mnemonic, bytes, opcode: i.opcode, modrmOffset: i.modrmOffset as number | null, fields };
   });
-  return { origin: result.origin, entry: result.entry, codeSize: result.codeSize, dataSize: result.dataSize, bytes: image, instructions };
+  if (!Array.isArray(result.sourceValues)) throw new EngineError('corrupt', 'Invalid source values.');
+  const sourceValues = result.sourceValues.map((value: unknown): SourceValue => {
+    if (!value || typeof value !== 'object') throw new EngineError('corrupt', 'Invalid source value.');
+    const v = value as Record<string, unknown>;
+    if (!number(v.line, 0xffffffff) || !number(v.column, 0xffffffff) || !number(v.length, 0xffffffff) || !Number.isSafeInteger(v.value) || (v.width !== 8 && v.width !== 16) || typeof v.address !== 'boolean') throw new EngineError('corrupt', 'Invalid source value.');
+    return v as SourceValue;
+  });
+  return { origin: result.origin, entry: result.entry, codeSize: result.codeSize, dataSize: result.dataSize, bytes: image, instructions, sourceValues };
 }
 
 export type RuntimeFault = {
