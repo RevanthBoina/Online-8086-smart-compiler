@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { Header } from './components/Header';
-import { Controls } from './components/Controls';
+import { Controls, ExecutionOptions } from './components/Controls';
+import { InstructionManual } from './components/InstructionManual';
 import { RegisterPanel } from './components/RegisterPanel';
 import { FlagsPanel } from './components/FlagsPanel';
 import { MemoryPanel } from './components/MemoryPanel';
@@ -37,7 +38,9 @@ export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try { return localStorage.getItem('8086-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
   });
-  const [panel, setPanel] = useState<string | null>(null);
+  const [panel, setPanel] = useState<string | null>('CPU');
+  const [manualOpen, setManualOpen] = useState(false);
+  const closeManual = useCallback(() => setManualOpen(false), []);
   const [machine, setMachine] = useState<{ source: string; image: MachineImage } | null>(null);
   const [machineError, setMachineError] = useState<string | null>(null);
   const [sourceValue, setSourceValue] = useState<{ source: string; value: SourceValue; original: string } | null>(null);
@@ -154,7 +157,8 @@ export default function App() {
 
   return (
     <div className="app">
-      <Header connection={compiler.connection} fileName={compiler.fileName} theme={theme} onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} />
+      <Header connection={compiler.connection} theme={theme} onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')} onOpenManual={() => setManualOpen(true)} />
+      {manualOpen && <InstructionManual onClose={closeManual} />}
 
       {compiler.connection.kind === 'error' ? (
         <div className="engine-alert" role="alert">
@@ -167,14 +171,13 @@ export default function App() {
         </div>
       ) : null}
 
-      <div className="workspace-actions" aria-live="polite"><button className="btn" onClick={() => setPanel(panel ? null : 'CPU')} aria-expanded={panel !== null}> {panel ? 'Close Inspector' : 'Inspector'}</button>
+      <div className="workspace-actions" aria-live="polite">{!panel && <button className="btn" onClick={() => setPanel('CPU')} aria-expanded={false}>Inspector</button>}
         {compiler.error && <span className="compatibility-error" role="alert">{compiler.error}</span>}
         {(compiler.diagnostics.some(d => d.severity === 'error') || compiler.runtimeFault || compiler.error) && <button className="btn error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}</div>
       <main className="layout">
         <section className="column editor-column">
-          <div className="panel editor-panel">
-            <div className="panel-heading editor-heading">
-              <strong>Editor</strong>
+          <details className="editor-options">
+            <summary>Editor options</summary>
               <div className="editor-tools">
                 <label>
                   <span className="sr-only">Load example</span>
@@ -197,6 +200,11 @@ export default function App() {
                   Reset editor
                 </button>
               </div>
+          </details>
+          <div className="panel editor-panel">
+            <div className="panel-heading editor-heading">
+              <strong>Editor</strong>
+              <Controls compiler={compiler} />
             </div>
             <div className="editor">
               <Editor
@@ -220,13 +228,7 @@ export default function App() {
                 }}
               />
             </div>
-            <Controls compiler={compiler} />
-            <div className="editor-footer">
-              <span className="mono">{compiler.fileName}</span>
-              <span className="muted">
-                8086 assembly · {compiler.report?.program ? `${compiler.report.program.codeSize} bytes of code` : 'not assembled'}
-              </span>
-            </div>
+            <ExecutionOptions compiler={compiler} />
           </div>
 
         </section>

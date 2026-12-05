@@ -30,7 +30,7 @@ afterEach(() => {
 
 async function renderCompiler() {
   render(<App />);
-  await waitFor(() => expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/));
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Ready/));
 }
 
 function openPanel(name: string) {
@@ -49,12 +49,11 @@ function flag(name: string): string {
 }
 
 describe('8086 Smart Compiler workspace', () => {
-  it('shows the engine status, file name and starter example', async () => {
+  it('shows the engine status and starter example', async () => {
     await renderCompiler();
     expect(screen.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeInTheDocument();
-    expect(screen.getAllByText('main.asm').length).toBeGreaterThan(0);
-    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/);
-    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/ABI v4/);
+    expect(screen.queryByText('main.asm')).not.toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Ready/);
     expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('MOV AX, 5');
   });
 
