@@ -243,7 +243,7 @@ describe('8086 Smart Compiler workspace', () => {
     const rows = screen.getAllByRole('row');
     // header + two executed instructions
     expect(rows.length).toBeGreaterThanOrEqual(3);
-    expect(screen.getByText(/AX:0005/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Inspect AX after' })).toHaveTextContent('0005');
   });
 
   it('shows Rust DOS output and termination in the selected panel', async () => {

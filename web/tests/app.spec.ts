@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 /**
  * Browser integration tests.
@@ -104,6 +105,26 @@ test.describe('compiler workspace', () => {
     await expect(fault).toContainText('division-error');
     await expect(fault).toContainText('division');
     await expect(page.getByTestId('control-step')).toBeDisabled();
+  });
+
+  test('downloads the actual encoded image and invalidates it on source edits', async ({ page }) => {
+    const source = 'MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h';
+    await page.goto(`./compile/?src=${encodeURIComponent(source)}`);
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
+    await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+    await page.getByRole('button', { name: 'Machine', exact: true }).click();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByLabel('Machine code inspector')).toContainText('B8 34 12 89 C3 01 D8 F4 AB CD 34 12');
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download .bin' }).click();
+    const download = await downloadPromise;
+    expect(Array.from(await readFile(await download.path() as string))).toEqual([0xb8,0x34,0x12,0x89,0xc3,0x01,0xd8,0xf4,0xab,0xcd,0x34,0x12]);
+    await page.locator('.monaco-editor textarea').first().focus();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' ');
+    await expect(page.getByRole('button', { name: 'Download .bin' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Download .bin' })).toBeEnabled();
   });
 
   test('refresh keeps /compile working', async ({ page }) => {
