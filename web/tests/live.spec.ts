@@ -35,7 +35,7 @@ test.describe('deployed compiler', () => {
     await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
     const status = page.getByRole('status', { name: 'Engine connection' });
     await expect(status).toContainText('Rust engine · WebAssembly');
-    await expect(status).toContainText('ABI v3');
+    await expect(status).toContainText('ABI v4');
     await expect(page.locator('.monaco-editor')).toBeVisible();
 
     expect(fingerprintedEngine).toBe(true);
@@ -58,7 +58,7 @@ test.describe('deployed compiler', () => {
 
     // A refresh must keep working: /compile/ is a real file, not an SPA route.
     await page.reload({ waitUntil: 'networkidle' });
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
     await page.getByTestId('control-assemble').click();
     await page.getByTestId('control-step').click();
     await page.getByRole('button', { name: 'Inspector', exact: true }).click();
@@ -82,7 +82,7 @@ test.describe('deployed compiler', () => {
       await link.click();
       await page.waitForURL(/\/compile\/?$/, { timeout: 20000 });
     }
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
     await expect(page.getByTestId('control-assemble')).toBeVisible();
 
     const wasm = await request.get(`${live}/engine.wasm`);

@@ -25,7 +25,7 @@ test.describe('compiler workspace', () => {
     await page.goto('./compile/');
     await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('WebAssembly');
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
     await expect(page.locator('.monaco-editor')).toBeVisible();
 
     expect(consoleErrors, consoleErrors.join('\n')).toEqual([]);
@@ -43,14 +43,14 @@ test.describe('compiler workspace', () => {
       if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url())) fingerprintedRequested = true;
     });
     await page.goto('./compile/');
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
     expect(fingerprintedRequested).toBe(true);
     expect(legacyRequested).toBe(false);
   });
 
   test('assembles, runs and reaches the canonical final state', async ({ page }) => {
     await page.goto('./compile/');
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
 
     await page.getByTestId('control-assemble').click();
     await expect(page.getByTestId('control-step')).toBeEnabled();
@@ -83,7 +83,7 @@ test.describe('compiler workspace', () => {
   test('shows diagnostics for invalid source', async ({ page }) => {
     // `?src=` loads exact source, so this does not depend on editor keystrokes.
     await page.goto(`./compile/?src=${encodeURIComponent('MOV AX, 1\nSHL AX, 2\n')}`);
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
     await page.getByTestId('control-assemble').click();
     await page.getByRole('button', { name: /Errors · View diagnostics/ }).click();
     await expect(page.getByTestId('build-summary')).toContainText('Assembly failed');
@@ -108,9 +108,9 @@ test.describe('compiler workspace', () => {
 
   test('refresh keeps /compile working', async ({ page }) => {
     await page.goto('./compile/');
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
     await page.reload();
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
   });
 });
 
@@ -127,7 +127,7 @@ test.describe('engine harness', () => {
 test('recovers a fault by editing at the retained checkpoint', async ({ page }) => {
   const source = 'MOV AX, 8\nMOV CX, 2\nDIV BL\nHLT';
   await page.goto(`./compile/?src=${encodeURIComponent(source)}`);
-  await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+  await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
   await page.getByTestId('control-assemble').click();
   await page.getByTestId('control-step').click();
   await page.getByTestId('control-step').click();
@@ -150,7 +150,7 @@ test('recovers a fault by editing at the retained checkpoint', async ({ page }) 
 test('rewinds real memory changes and changes speed while running', async ({ page }) => {
   const source = 'MOV AX, 1234h\nMOV WORD PTR [20h], AX\nagain: JMP again';
   await page.goto(`./compile/?src=${encodeURIComponent(source)}`);
-  await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v3');
+  await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('ABI v4');
   await page.getByTestId('control-assemble').click();
   await page.getByTestId('control-step').click();
   await page.getByTestId('control-step').click();

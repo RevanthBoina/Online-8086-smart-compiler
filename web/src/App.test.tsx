@@ -54,7 +54,7 @@ describe('8086 Smart Compiler workspace', () => {
     expect(screen.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeInTheDocument();
     expect(screen.getAllByText('main.asm').length).toBeGreaterThan(0);
     expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Rust engine · WebAssembly/);
-    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/ABI v3/);
+    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/ABI v4/);
     expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('MOV AX, 5');
   });
 

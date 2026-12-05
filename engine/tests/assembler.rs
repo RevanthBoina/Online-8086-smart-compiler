@@ -732,8 +732,7 @@ fn resolved_memory_preserves_layout_displacement_width() {
         .iter()
         .map(|instruction| match &instruction.operands[1] {
             ResolvedOperand::Memory {
-                displacement_bytes,
-                ..
+                displacement_bytes, ..
             } => *displacement_bytes,
             _ => panic!("expected memory operand"),
         })

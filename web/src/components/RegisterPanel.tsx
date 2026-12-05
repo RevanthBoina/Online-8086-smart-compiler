@@ -1,5 +1,6 @@
 import type { Registers } from '../engine';
 import { hex } from '../format';
+import { ValueInspector } from './ValueInspector';
 
 type Props = {
   registers: Registers | null;
@@ -45,7 +46,7 @@ function Cell({ row, registers, changed }: { row: Row; registers: Registers | nu
   return (
     <div className={`reg-cell ${row.bits === 8 ? 'byte' : ''} ${dirty ? 'changed' : ''}`} data-testid={`reg-${row.label}`}>
       <span className="reg-name">{row.label}</span>
-      <span className="reg-hex">{hex(value, digits)}</span>
+      <span className="reg-hex"><ValueInspector value={value} width={row.bits} label={row.label} address={['CS', 'DS', 'ES', 'SS', 'SP', 'BP', 'SI', 'DI'].includes(row.label)}>{hex(value, digits)}</ValueInspector></span>
       <span className="reg-dec">{value}</span>
     </div>
   );
@@ -89,7 +90,7 @@ export function RegisterPanel({ registers, changed, ip, ipChanged }: Props) {
         <p className="group-label">Instruction pointer</p>
         <div className={`reg-cell ip ${ipChanged ? 'changed' : ''}`} data-testid="reg-IP">
           <span className="reg-name">IP</span>
-          <span className="reg-hex">{hex(ip)}</span>
+          <span className="reg-hex"><ValueInspector value={ip} width={16} label="IP" address>{hex(ip)}</ValueInspector></span>
           <span className="reg-dec">{ip}</span>
         </div>
       </div>
