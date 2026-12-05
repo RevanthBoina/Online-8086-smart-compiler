@@ -81,8 +81,8 @@ fn encodes_all_effective_address_forms() {
     let cases: &[(&str, &[u8])] = &[
         ("MOV AX, [BX+SI]", &[0x8b, 0x00]),
         ("MOV AX, [BX+DI]", &[0x8b, 0x01]),
-        ("MOV AX, [BP+SI]", &[0x8b, 0x02]),
-        ("MOV AX, [BP+DI]", &[0x8b, 0x03]),
+        ("MOV AX, [BP+SI]", &[0x8b, 0x42, 0x00]),
+        ("MOV AX, [BP+DI]", &[0x8b, 0x43, 0x00]),
         ("MOV AX, [SI]", &[0x8b, 0x04]),
         ("MOV AX, [DI]", &[0x8b, 0x05]),
         ("MOV AX, [BP]", &[0x8b, 0x46, 0x00]),

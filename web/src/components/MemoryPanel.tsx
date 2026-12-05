@@ -93,8 +93,7 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
                     className={`mem-byte ${changedSet.has(address) ? 'changed' : ''} ${byte === 0 ? 'zero' : ''}`}
                     data-testid={`mem-${hexAddress(address)}`}
                   >
-                    <ValueInspector label={`Memory ${hexAddress(address)}`} value={byte} width={8}>{hexByte(byte)}</ValueInspector>
-                    {address + 1 < memory.address + memory.bytes.length && <ValueInspector label={`Word at ${hexAddress(address)}`} value={byte + memory.bytes[address + 1 - memory.address] * 256} width={16}>⁽ʷ⁾</ValueInspector>}
+                    <ValueInspector label={`Memory ${hexAddress(address)}`} value={byte} width={8} wordValue={address + 1 < memory.address + memory.bytes.length ? byte + memory.bytes[address + 1 - memory.address] * 256 : undefined}>{hexByte(byte)}</ValueInspector>
                   </span>
                 );
               })}

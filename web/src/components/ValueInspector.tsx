@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-type Props = { value: number; width: 8 | 16 | 20; label: string; address?: boolean; original?: string; children: ReactNode };
+type Props = { value: number; width: 8 | 16 | 20; label: string; address?: boolean; original?: string; wordValue?: number; children: ReactNode };
 
 /** A deliberately explicit value popover; it never opens a workspace panel. */
-export function ValueInspector({ value, width, label, address = false, original, children }: Props) {
+export function ValueInspector({ value, width, label, address = false, original, wordValue, children }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -26,6 +26,7 @@ export function ValueInspector({ value, width, label, address = false, original,
       <strong>{label}</strong><span>Original: {original ?? value}</span><span>Width: {width} bits</span><span>Unsigned: {unsigned}</span>
       {!address && <span>Signed: {signed}</span>}<span>Binary: {binary}</span><span>Hex: {hex}</span><span>Little-endian: {little}</span>
       <button type="button" className="btn tiny" onClick={() => void navigator.clipboard?.writeText(String(unsigned))}>Copy decimal</button>
+      {wordValue !== undefined && <ValueInspector value={wordValue} width={16} label={`Little-endian word at ${label}`}>Inspect little-endian word</ValueInspector>}
     </span>}
   </span>;
 }
