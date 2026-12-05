@@ -1,7 +1,6 @@
 //! The 8086 instruction interpreter.
 //!
-//! Execution consumes the assembled instruction IR directly; it does not
-//! generate or decode machine-code bytes. Supported instructions cover the
+//! Execution consumes operands decoded from machine-code bytes. Supported instructions cover the
 //! arithmetic, logic, data-movement and control-flow subset in the README.
 //! Instructions that the assembler accepts but the interpreter does not yet
 //! model produce an explicit [`RuntimeFault::UnsupportedInstruction`] fault
@@ -280,6 +279,7 @@ impl Cpu {
                 let target = self.read_operand(&ins.operands[0], ins.address)?;
                 self.push_word(self.ip.wrapping_add(ins.size as u16));
                 self.ip = target;
+                self.control_transfer = true;
             }
             Mnemonic::Ret => {
                 let extra = if let Some(op) = ins.operands.first() {
@@ -288,6 +288,7 @@ impl Cpu {
                     0
                 };
                 self.ip = self.memory.read_word(self.registers.ss, self.registers.sp);
+                self.control_transfer = true;
                 self.registers.sp = self.registers.sp.wrapping_add(2).wrapping_add(extra);
             }
             _ => unreachable!(),
@@ -507,17 +508,9 @@ impl Cpu {
     }
 
     fn execute_jmp(&mut self, instruction: &AssembledInstruction) -> Result<(), RuntimeFault> {
-        match instruction.operands.first() {
-            Some(ResolvedOperand::Immediate { value, .. }) => {
-                self.ip = *value as u16;
-                Ok(())
-            }
-            _ => Err(RuntimeFault::UnsupportedInstruction {
-                mnemonic: Mnemonic::Jmp,
-                address: instruction.address,
-                location: None,
-            }),
-        }
+        self.ip = self.read_operand(&instruction.operands[0], instruction.address)?;
+        self.control_transfer = true;
+        Ok(())
     }
 
     fn execute_conditional_jump(
@@ -576,6 +569,7 @@ impl Cpu {
         match instruction.operands.first() {
             Some(ResolvedOperand::Immediate { value, .. }) => {
                 self.ip = *value as u16;
+                self.control_transfer = true;
                 Ok(())
             }
             _ => Err(RuntimeFault::invalid_operand(
