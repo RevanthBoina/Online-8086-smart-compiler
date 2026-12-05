@@ -17,7 +17,7 @@
 
 use std::collections::VecDeque;
 
-use crate::cpu::{Cpu, CpuStatus};
+use crate::cpu::{Cpu, CpuStatus, Pipeline};
 use crate::faults::RuntimeFault;
 
 pub use crate::faults::RuntimeFault as Fault;
@@ -101,6 +101,8 @@ pub struct StepRecord {
     pub output_len_before: usize,
     pub exit_code_before: Option<u8>,
     pub source_revision: u64,
+    pub bytes: Vec<u8>,
+    pub pipeline_before: Pipeline,
 }
 
 /// Registers whose value differs between two snapshots.
@@ -277,7 +279,7 @@ impl ExecutionSession {
         if signature(&self.symbols) != signature(&symbols) {
             return Err("Symbol names, addresses or sizes changed".into());
         }
-        self.cpu.replace_program(program);
+        self.cpu.replace_program(program)?;
         self.symbols = symbols;
         self.revision += 1;
         self.fault = None;
