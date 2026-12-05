@@ -50,49 +50,6 @@ pub mod wasm;
 #[cfg(test)]
 mod tests {
     #[test]
-    fn temporary_diagnostic() {
-        for target in ["lib", "abi", "execution", "phase5", "machine_execution"] {
-            let mut args = vec!["test"];
-            if target == "lib" {
-                args.push("--lib");
-            } else {
-                args.extend(["--test", target]);
-            }
-            args.extend(["--", "--nocapture", "--skip", "tests::temporary_diagnostic"]);
-            let result = std::process::Command::new("cargo")
-                .args(args)
-                .env("CARGO_TERM_COLOR", "never")
-                .output()
-                .unwrap();
-            let output = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
-            let lines: Vec<_> = output
-                .lines()
-                .filter(|line| {
-                    line.contains("FAILED")
-                        || line.contains("panicked")
-                        || line.contains("assertion")
-                        || line.contains("left:")
-                        || line.contains("right:")
-                        || line.contains("error[")
-                        || line.contains("error:")
-                })
-                .collect();
-            println!(
-                "::error title={target}::{}",
-                lines
-                    .join("%0A")
-                    .replace('%', "%25")
-                    .replace("%250A", "%0A")
-            );
-        }
-        panic!("temporary diagnostic");
-    }
-
-    #[test]
     fn exports_expected_abi_version() {
         assert_eq!(super::engine_abi_version(), 4);
     }
