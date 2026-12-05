@@ -1,6 +1,6 @@
 //! The WebAssembly boundary between the Rust engine and the browser UI.
 //!
-//! ## Contract (ABI v3)
+//! ## Contract (ABI v4)
 //!
 //! The host owns every allocation. Calls that return JSON follow the same
 //! pattern:
@@ -603,5 +603,38 @@ mod allocation_safety_tests {
         engine_dealloc(ptr, 8);
         engine_dealloc(ptr, 8);
         assert_eq!(engine_live_allocations(), 0);
+    }
+}
+
+/// Assemble and encode source without changing the active execution session.
+///
+/// # Safety
+/// The pointer must describe a registered source allocation.
+#[no_mangle]
+pub unsafe extern "C" fn engine_encode(pointer: *const u8, length: usize) -> *mut u8 {
+    let Some(source) = read_source(pointer, length) else {
+        return error_result("source must be valid UTF-8 read from engine_alloc memory");
+    };
+    let assembly = assemble(&source);
+    let Some(program) = &assembly.program else {
+        let mut json = serialize::JsonWriter::new();
+        json.raw("{").key("success").boolean(false).raw(",");
+        json.key("report")
+            .raw(&serialize::assembly_json(&assembly))
+            .raw("}");
+        return store_result(json.finish());
+    };
+    match crate::encoder::encode(program) {
+        Ok(encoded) => store_result(serialize::encoding_json(&encoded)),
+        Err(error) => {
+            let mut json = serialize::JsonWriter::new();
+            json.raw("{").key("success").boolean(false).raw(",");
+            json.key("message").string(&error.message).raw(",");
+            json.key("address").number(error.address).raw(",");
+            json.key("line").number(error.span.line).raw(",");
+            json.key("column").number(error.span.column).raw(",");
+            json.key("length").number(error.span.length).raw("}");
+            store_result(json.finish())
+        }
     }
 }

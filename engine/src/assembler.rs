@@ -20,7 +20,8 @@ use crate::diagnostics::{codes, Diagnostic, Span};
 use crate::instruction::{
     AssembledData, AssembledInstruction, AssembledProgram, DataDeclaration, DataDirective,
     DataValue, Expr, Instruction, ItemKind, MemoryOperand, Mnemonic, Operand, Register,
-    ResolvedDataValue, ResolvedOperand, Size, SourceKind, SourceMapEntry, SymbolInfo, SymbolKind,
+    ResolvedDataValue, ResolvedOperand, Size, SourceKind, SourceMapEntry, SourceValue, SymbolInfo,
+    SymbolKind,
 };
 use crate::lexer::tokenize;
 use crate::parser::parse;
@@ -978,7 +979,7 @@ fn validate_data(declaration: &DataDeclaration) -> Result<u32, Vec<Diagnostic>> 
 
     for value in &declaration.values {
         match value {
-            DataValue::Integer(number) => {
+            DataValue::Integer(number, _) => {
                 if !fits_immediate(*number, unit) {
                     errors.push(fail(
                         codes::DATA_RANGE,
@@ -1098,6 +1099,7 @@ impl<'a> Resolver<'a> {
         };
 
         let mut operands = Vec::with_capacity(instruction.operands.len());
+        let mut source_values = Vec::new();
         for (index, operand) in instruction.operands.iter().enumerate() {
             let width = widths.get(index).copied().unwrap_or(Size::Word);
             match operand {
@@ -1117,6 +1119,14 @@ impl<'a> Resolver<'a> {
                             expression.span,
                         ));
                     }
+                    source_values.push(SourceValue {
+                        span: expression.span,
+                        value,
+                        size: width,
+                        address: expression.offset_of
+                            || instruction.mnemonic.is_short_jump()
+                            || matches!(instruction.mnemonic, Mnemonic::Jmp | Mnemonic::Call),
+                    });
                     operands.push(ResolvedOperand::Immediate {
                         value,
                         size: width,
@@ -1149,12 +1159,24 @@ impl<'a> Resolver<'a> {
                         }
                         None
                     };
+                    if memory.displacement.symbol.is_some()
+                        || memory.displacement.addend != 0
+                        || direct
+                    {
+                        source_values.push(SourceValue {
+                            span: memory.span,
+                            value,
+                            size: Size::Word,
+                            address: direct,
+                        });
+                    }
                     operands.push(ResolvedOperand::Memory {
                         size: width,
                         base: memory.base,
                         index: memory.index,
                         displacement: value.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                         direct_address,
+                        displacement_bytes: effective_address_bytes(memory) as u8,
                         default_segment: memory.default_segment(),
                     });
                 }
@@ -1169,6 +1191,7 @@ impl<'a> Resolver<'a> {
             mnemonic: instruction.mnemonic,
             text: instruction.text.clone(),
             operands,
+            source_values,
             span: instruction.span,
         })
     }
@@ -1247,10 +1270,17 @@ impl<'a> Resolver<'a> {
         diagnostics: &mut Vec<Diagnostic>,
     ) -> AssembledData {
         let mut values = Vec::new();
+        let mut source_values = Vec::new();
 
         for value in &declaration.values {
             match value {
-                DataValue::Integer(number) => {
+                DataValue::Integer(number, span) => {
+                    source_values.push(SourceValue {
+                        span: *span,
+                        value: *number,
+                        size: declaration.directive.size(),
+                        address: false,
+                    });
                     if declaration.directive == DataDirective::Db {
                         values.push(ResolvedDataValue::Byte(*number as u8));
                     } else {
@@ -1268,6 +1298,12 @@ impl<'a> Resolver<'a> {
                 DataValue::Expr(expression) => {
                     let resolved = self.resolve_expr(expression, diagnostics).unwrap_or(0);
                     let size = declaration.directive.size();
+                    source_values.push(SourceValue {
+                        span: expression.span,
+                        value: resolved,
+                        size,
+                        address: expression.offset_of,
+                    });
                     if !fits_immediate(resolved, size) {
                         diagnostics.push(fail(
                             codes::DATA_RANGE,
@@ -1292,6 +1328,7 @@ impl<'a> Resolver<'a> {
             size: slot.size,
             directive: declaration.directive,
             values,
+            source_values,
             span: declaration.span,
         }
     }

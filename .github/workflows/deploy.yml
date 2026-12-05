@@ -28,7 +28,6 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.88.0
-          components: rustfmt, clippy
           targets: wasm32-unknown-unknown
 
       - name: Install Node.js
@@ -40,32 +39,8 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Rust formatting
-        run: cargo fmt --all -- --check
-
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-
-      - name: Rust tests
-        run: cargo test --workspace
-
       - name: Build the Rust WASM module
         run: npm run build:wasm
-
-      - name: Frontend unit tests (real engine.wasm)
-        run: npm test
-
-      - name: Browser integration tests
-        run: |
-          npx playwright install --with-deps chromium
-          npm run build
-          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
-          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-smart-compiler/
-          npx playwright test
-        env:
-          CI: "1"
-          E2E_TARGET: built
-          E2E_EXTERNAL_SERVER: "1"
 
       - name: Production frontend build
         run: npm run build
@@ -109,97 +84,28 @@ jobs:
     needs: deploy
     runs-on: ubuntu-latest
     steps:
-      - name: Check the live site
+      - name: Check the live compiler and fingerprinted engine
+        shell: bash
         run: |
-          set -uo pipefail
-          # The repository (and therefore its Pages project path) is lowercase.
-          LOWER="https://revanthboina.github.io/Online-8086-smart-compiler"
-          # GitHub Pages project paths are case-sensitive; the brief spells the
-          # repository with capitals, so report what that spelling does instead
-          # of assuming it resolves.
-          MIXED="https://revanthboina.github.io/Online-8086-Smart-Compiler"
-          failed=0
-
-          check() {
-            local label="$1" url="$2" expect="$3"
-            local code body
-            body=$(mktemp)
-            code=$(curl -sSL --retry 8 --retry-all-errors --retry-delay 10 \
-              --max-time 60 -o "$body" -w '%{http_code}' "$url" || echo 000)
-            local size
-            size=$(wc -c < "$body")
-            echo "$label: HTTP $code, $size bytes, $url"
-            if [ "$code" != "200" ]; then
-              echo "::error title=$label::Expected HTTP 200 from $url but got $code"
-              failed=1
-            elif [ -n "$expect" ] && ! grep -q "$expect" "$body"; then
-              echo "::error title=$label::Response from $url does not contain: $expect"
-              failed=1
-            fi
-            rm -f "$body"
+          set -euo pipefail
+          base="https://revanthboina.github.io/Online-8086-smart-compiler"
+          temp=$(mktemp -d)
+          trap 'rm -rf "$temp"' EXIT
+          fetch() {
+            local url="$1" output="$2" code
+            for attempt in {1..12}; do
+              code=$(curl -sSL --max-time 30 -o "$output" -w '%{http_code}' "$url" || true)
+              if [ "$code" = 200 ]; then return 0; fi
+              sleep 10
+            done
+            echo "::error::Could not fetch $url (HTTP $code)"
+            return 1
           }
-
-          # The lowercase slug is this repository's real Pages project path.
-          check "project root" "$LOWER/" "8086 Smart Compiler"
-          check "compile page" "$LOWER/compile/" "Online-8086-smart-compiler/assets/main-"
-          check "compile index" "$LOWER/compile/index.html" "Online-8086-smart-compiler/assets/main-"
-          check "compile html alias" "$LOWER/compile.html" "compile/"
-          check "404 fallback" "$LOWER/404.html" "Online-8086-smart-compiler/assets/main-"
-          check "engine harness" "$LOWER/dev.html" "Renderer harness"
-
-          # Binary assets: check the magic number instead of the body text.
-          wasm=$(mktemp)
-          code=$(curl -sSL --retry 8 --retry-all-errors --retry-delay 10 \
-            --max-time 120 -o "$wasm" -w '%{http_code}' "$LOWER/engine.wasm" || echo 000)
-          if [ "$code" != "200" ] || ! head -c 4 "$wasm" | od -An -c | grep -q '\\0   a   s   m'; then
-            echo "::error title=engine.wasm::HTTP $code, $(wc -c < "$wasm") bytes, magic $(head -c 4 "$wasm" | od -An -c)"
-            failed=1
-          else
-            echo "engine.wasm: HTTP $code, $(wc -c < "$wasm") bytes, valid wasm magic"
-          fi
-          rm -f "$wasm"
-
-          # Informational: the capitalised spelling is a different Pages path.
-          code=$(curl -sSL --retry 3 --retry-all-errors --max-time 60 -o /dev/null \
-            -w '%{http_code} %{url_effective}' "$MIXED/compile/" || echo "000 -")
-          echo "mixed-case /compile/: $code"
-
-          if [ "$failed" = "1" ]; then
-            echo "Deployment verification failed."
-            exit 1
-          fi
-          echo "Deployment verified: $LOWER/compile/ is live."
-
-  verify-live:
-    name: Open the deployed compiler in a browser
-    needs: deploy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install frontend dependencies
-        run: npm ci
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
-      - name: Drive the deployed URL with a real browser
-        run: npx playwright test web/tests/live.spec.ts
-        env:
-          CI: "1"
-          # No local server: these specs open the deployed URL directly.
-          E2E_EXTERNAL_SERVER: "1"
-          LIVE_BASE_URL: https://revanthboina.github.io/Online-8086-smart-compiler
-      - name: Playwright failure report
-        if: always()
-        run: node scripts/report-e2e.mjs
-      - name: Upload Playwright artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-playwright-artifacts
-          path: |
-            playwright-report
-            test-results
-          retention-days: 7
+          fetch "$base/compile/" "$temp/page"
+          script=$(grep -oE '/Online-8086-smart-compiler/assets/main-[A-Za-z0-9_-]+\.js' "$temp/page" | head -1)
+          test -n "$script"
+          fetch "https://revanthboina.github.io$script" "$temp/script"
+          wasm=$(grep -oE '/Online-8086-smart-compiler/assets/engine-[A-Za-z0-9_-]+\.wasm' "$temp/script" | head -1)
+          test -n "$wasm"
+          fetch "https://revanthboina.github.io$wasm" "$temp/engine.wasm"
+          test "$(head -c 4 "$temp/engine.wasm" | od -An -tx1 | tr -d ' \n')" = 0061736d

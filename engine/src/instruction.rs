@@ -480,7 +480,7 @@ impl DataDirective {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DataValue {
-    Integer(i64),
+    Integer(i64, Span),
     String(Vec<u8>),
     Uninitialized,
     Expr(Expr),
@@ -529,6 +529,8 @@ pub enum ResolvedOperand {
         displacement: i32,
         /// Present only for direct `[disp16]` operands.
         direct_address: Option<u16>,
+        /// Number of displacement bytes reserved during layout.
+        displacement_bytes: u8,
         default_segment: Register,
     },
 }
@@ -542,6 +544,15 @@ impl ResolvedOperand {
     }
 }
 
+/// A source expression and the value resolved by the assembler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceValue {
+    pub span: Span,
+    pub value: i64,
+    pub size: Size,
+    pub address: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssembledInstruction {
     /// Offset within the program segment, not a physical address.
@@ -551,6 +562,7 @@ pub struct AssembledInstruction {
     pub mnemonic: Mnemonic,
     pub text: String,
     pub operands: Vec<ResolvedOperand>,
+    pub source_values: Vec<SourceValue>,
     pub span: Span,
 }
 
@@ -568,6 +580,7 @@ pub struct AssembledData {
     pub size: u32,
     pub directive: DataDirective,
     pub values: Vec<ResolvedDataValue>,
+    pub source_values: Vec<SourceValue>,
     pub span: Span,
 }
 

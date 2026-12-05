@@ -76,3 +76,11 @@ button:disabled { opacity:.5; cursor:not-allowed; }
 .compatibility-error { color:var(--danger); font-size:12px; align-self:center; }
 
 .mem-byte:nth-child(4n):not(:last-child) { border-right:1px solid var(--line); }
+
+.value-anchor { position: relative; display: inline-block; }
+.value-trigger { border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer; text-decoration: underline dotted; }
+.value-trigger:focus-visible { outline: 2px solid #4b91df; outline-offset: 2px; }
+.value-popover { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 13rem; padding: .75rem; display: flex; flex-direction: column; gap: .25rem; background: var(--panel, #182333); color: var(--text, #f5f7fa); border: 1px solid #64748b; box-shadow: 0 4px 12px #0005; white-space: nowrap; }
+.machine-code { overflow: auto; }
+.machine-image { overflow-wrap: anywhere; }
+.machine-row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .35rem 0; border-bottom: 1px solid #64748b; }

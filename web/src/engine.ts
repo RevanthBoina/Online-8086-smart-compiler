@@ -1,12 +1,12 @@
 /**
- * Host side of the Rust engine's WebAssembly boundary (ABI v3).
+ * Host side of the Rust engine's WebAssembly boundary (ABI v4).
  *
  * Every value shown in the UI comes from these calls. Nothing is computed or
  * remembered here beyond calling the module: the client only frames requests
  * and decodes the JSON payloads documented in `engine/src/wasm.rs`.
  */
 
-export const ABI_VERSION = 3;
+export const ABI_VERSION = 4;
 
 export type ExecutionStatus =
   | 'ready'
@@ -71,6 +71,50 @@ export type AssemblyReport = {
   diagnostics: Diagnostic[];
   symbols: SymbolInfo[];
 };
+
+export type MachineField = { kind: 'immediate' | 'displacement' | 'relative' | 'address'; offset: number; width: 8 | 16; value: number };
+export type MachineInstruction = { address: number; mnemonic: string; line: number; column: number; length: number; bytes: Uint8Array; opcode: number; modrmOffset: number | null; fields: MachineField[] };
+export type SourceValue = { line: number; column: number; length: number; value: number; width: 8 | 16; address: boolean };
+export type MachineImage = { sourceValues: SourceValue[]; origin: number; entry: number; codeSize: number; dataSize: number; bytes: Uint8Array; instructions: MachineInstruction[] };
+
+function decodeHex(value: unknown): Uint8Array {
+  if (typeof value !== 'string' || !/^(?:[0-9a-fA-F]{2})*$/.test(value) || value.length > 131072) throw new EngineError('corrupt', 'Invalid machine-code bytes.');
+  return Uint8Array.from(value.match(/../g) ?? [], pair => Number.parseInt(pair, 16));
+}
+
+function decodeImage(payload: unknown): MachineImage {
+  if (!payload || typeof payload !== 'object') throw new EngineError('corrupt', 'Invalid encoding response.');
+  const result = payload as Record<string, unknown>;
+  if (result.success === false) {
+    const report = result.report as AssemblyReport | undefined;
+    throw new EngineError('runtime', typeof result.message === 'string' ? result.message : report?.diagnostics?.[0]?.message ?? 'Assembly failed.');
+  }
+  const number = (value: unknown, max: number): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
+  if (result.success !== true || !number(result.origin, 65535) || !number(result.entry, 65535) || !number(result.codeSize, 65536) || !number(result.dataSize, 65536) || !Array.isArray(result.instructions)) throw new EngineError('corrupt', 'Invalid encoding metadata.');
+  const image = decodeHex(result.hex);
+  if (image.length + result.origin > 65536) throw new EngineError('corrupt', 'Machine image exceeds the segment.');
+  const instructions = result.instructions.map((item: unknown): MachineInstruction => {
+    if (!item || typeof item !== 'object') throw new EngineError('corrupt', 'Invalid instruction metadata.');
+    const i = item as Record<string, unknown>;
+    const bytes = decodeHex(i.hex);
+    if (!number(i.address, 65535) || !number(i.line, 0xffffffff) || !number(i.column, 0xffffffff) || !number(i.length, 0xffffffff) || typeof i.mnemonic !== 'string' || !number(i.opcode, 255) || bytes[0] !== i.opcode || !(i.modrmOffset === null || (number(i.modrmOffset, bytes.length - 1))) || !Array.isArray(i.fields) || i.address < (result.origin as number) || i.address + bytes.length > (result.origin as number) + image.length || bytes.some((b, n) => image[(i.address as number) - (result.origin as number) + n] !== b)) throw new EngineError('corrupt', 'Invalid instruction metadata.');
+    const fields = i.fields.map((value: unknown): MachineField => {
+      if (!value || typeof value !== 'object') throw new EngineError('corrupt', 'Invalid encoding field.');
+      const f = value as Record<string, unknown>;
+      if (!['immediate', 'displacement', 'relative', 'address'].includes(String(f.kind)) || (f.width !== 8 && f.width !== 16) || !number(f.offset, bytes.length - f.width / 8) || !Number.isSafeInteger(f.value)) throw new EngineError('corrupt', 'Invalid encoding field.');
+      return f as MachineField;
+    });
+    return { address: i.address, line: i.line, column: i.column, length: i.length, mnemonic: i.mnemonic, bytes, opcode: i.opcode, modrmOffset: i.modrmOffset as number | null, fields };
+  });
+  if (!Array.isArray(result.sourceValues)) throw new EngineError('corrupt', 'Invalid source values.');
+  const sourceValues = result.sourceValues.map((value: unknown): SourceValue => {
+    if (!value || typeof value !== 'object') throw new EngineError('corrupt', 'Invalid source value.');
+    const v = value as Record<string, unknown>;
+    if (!number(v.line, 0xffffffff) || !number(v.column, 0xffffffff) || !number(v.length, 0xffffffff) || !Number.isSafeInteger(v.value) || (v.width !== 8 && v.width !== 16) || typeof v.address !== 'boolean') throw new EngineError('corrupt', 'Invalid source value.');
+    return v as SourceValue;
+  });
+  return { origin: result.origin, entry: result.entry, codeSize: result.codeSize, dataSize: result.dataSize, bytes: image, instructions, sourceValues };
+}
 
 export type RuntimeFault = {
   kind:
@@ -151,6 +195,7 @@ type EngineExports = {
   engine_memory_size: () => number;
   engine_hard_step_limit: () => number;
   engine_assemble: (pointer: number, length: number) => number;
+  engine_encode: (pointer: number, length: number) => number;
   engine_session_state: () => number;
   engine_step: () => number;
   engine_step_back: () => number;
@@ -209,7 +254,7 @@ export class Engine {
       );
     }
     for (const name of [
-      'engine_alloc', 'engine_dealloc', 'engine_assemble', 'engine_session_state',
+      'engine_alloc', 'engine_dealloc', 'engine_assemble', 'engine_encode', 'engine_session_state',
       'engine_step', 'engine_step_back', 'engine_apply_source', 'engine_run', 'engine_continue', 'engine_reset',
       'engine_history', 'engine_read_memory', 'engine_set_history_limit', 'memory',
     ] as const) {
@@ -253,6 +298,17 @@ export class Engine {
     } finally {
       this.exports.engine_dealloc(pointer, bytes.length || 1);
     }
+  }
+
+  /** Encode source without changing the current execution checkpoint. */
+  encode(source: string): MachineImage {
+    const bytes = encoder.encode(source || '\n');
+    const pointer = this.exports.engine_alloc(bytes.length);
+    if (!pointer) throw new EngineError('runtime', 'The engine could not allocate source memory.');
+    try {
+      new Uint8Array(this.exports.memory.buffer, pointer, bytes.length).set(bytes);
+      return decodeImage(this.take(this.exports.engine_encode(pointer, bytes.length)));
+    } finally { this.exports.engine_dealloc(pointer, bytes.length); }
   }
 
   applySource(source: string): { applied: boolean; report: AssemblyReport; compatibilityError: string | null } {

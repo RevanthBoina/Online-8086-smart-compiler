@@ -2,11 +2,12 @@
 //!
 //! The crate implements the lexer, parser, symbol table and two-pass
 //! assembler, plus a stepwise interpreter for the assembled instruction IR.
-//! It does not emit machine-code bytes and is independent of the browser UI.
+//! It emits flat 8086 machine code and is independent of the browser UI.
 
 pub mod assembler;
 pub mod cpu;
 pub mod diagnostics;
+pub mod encoder;
 pub mod execute;
 pub mod execution;
 pub mod faults;
@@ -34,7 +35,7 @@ pub use registers::Registers;
 ///
 /// Version 2 replaced the ABI-v1 connectivity probe with the full
 /// assemble/execute/step interface in [`crate::wasm`].
-pub const ABI_VERSION: u32 = 3;
+pub const ABI_VERSION: u32 = 4;
 
 /// A dependency-free WASM export used by the frontend to verify the engine loaded.
 #[no_mangle]
@@ -48,6 +49,6 @@ pub mod wasm;
 mod tests {
     #[test]
     fn exports_expected_abi_version() {
-        assert_eq!(super::engine_abi_version(), 3);
+        assert_eq!(super::engine_abi_version(), 4);
     }
 }

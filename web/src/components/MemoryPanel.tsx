@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { MemoryWindow } from '../engine';
 import { bytesToAscii, hex, hexAddress, hexByte } from '../format';
+import { ValueInspector } from './ValueInspector';
 
 type Props = {
   memory: MemoryWindow;
@@ -92,7 +93,7 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
                     className={`mem-byte ${changedSet.has(address) ? 'changed' : ''} ${byte === 0 ? 'zero' : ''}`}
                     data-testid={`mem-${hexAddress(address)}`}
                   >
-                    {hexByte(byte)}
+                    <ValueInspector label={`Memory ${hexAddress(address)}`} value={byte} width={8} wordValue={address + 1 < memory.address + memory.bytes.length ? byte + memory.bytes[address + 1 - memory.address] * 256 : undefined}>{hexByte(byte)}</ValueInspector>
                   </span>
                 );
               })}
