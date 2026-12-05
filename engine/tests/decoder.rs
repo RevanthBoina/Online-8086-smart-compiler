@@ -90,6 +90,7 @@ fn decoded_families_match_encoded_mnemonics_and_lengths() {
         let decoded = decode(&encoded.bytes, instruction.address).unwrap();
         assert_eq!(decoded.mnemonic, instruction.mnemonic, "{source}");
         assert_eq!(decoded.length, instruction.size as usize, "{source}");
+        assert_eq!(decoded.operands, instruction.operands, "operands: {source}");
     }
 }
 
