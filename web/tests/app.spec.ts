@@ -187,7 +187,7 @@ test('rewinds real memory changes and changes speed while running', async ({ pag
 test('opens the inspector beside the editor and provides an on-demand manual', async ({ page }) => {
   await page.goto('./compile/');
   await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
-  await expect(page.getByLabel('Inspector')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inspector', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'CPU', exact: true })).toHaveAttribute('aria-pressed', 'true');
   for (const control of ['assemble', 'run', 'step', 'back', 'reset']) {
     await expect(page.locator('.editor-heading').getByTestId(`control-${control}`)).toBeVisible();
@@ -203,9 +203,9 @@ test('opens the inspector beside the editor and provides an on-demand manual', a
   await expect(manual).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Instruction manual' })).toBeFocused();
   await page.getByRole('button', { name: 'Close inspector' }).click();
-  await expect(page.getByLabel('Inspector')).toHaveCount(0);
+  await expect(page.getByRole('complementary', { name: 'Inspector', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
-  await expect(page.getByLabel('Inspector')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Inspector', exact: true })).toBeVisible();
 });
 
 test('keeps the editor usable when the default inspector is open on mobile', async ({ page }) => {
@@ -213,7 +213,7 @@ test('keeps the editor usable when the default inspector is open on mobile', asy
   await page.goto('./compile/');
   await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
   const editor = page.locator('.monaco-editor');
-  const inspector = page.getByLabel('Inspector');
+  const inspector = page.getByRole('complementary', { name: 'Inspector', exact: true });
   await expect(editor).toBeVisible();
   const editorBox = await editor.boundingBox();
   const inspectorBox = await inspector.boundingBox();
