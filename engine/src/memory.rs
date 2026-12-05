@@ -10,6 +10,7 @@
 //! zero. Code is not copied into memory because the engine executes the
 //! assembled IR directly.
 
+use crate::encoder::EncodedProgram;
 use crate::instruction::{AssembledProgram, ResolvedDataValue};
 
 pub const MEMORY_SIZE: usize = 0x10_0000;
@@ -85,6 +86,28 @@ impl Memory {
     /// Translate a segment:offset pair into a 20-bit physical address.
     pub const fn physical(segment: u16, offset: u16) -> u32 {
         (((segment as u32) << 4).wrapping_add(offset as u32)) & ADDRESS_MASK
+    }
+
+    /// Load a validated flat image at its segment-relative origin without
+    /// recording setup as executed writes. The existing data-only loader remains
+    /// in use until instruction fetch is switched to the decoder.
+    pub fn load_encoded_image(
+        &mut self,
+        image: &EncodedProgram,
+        segment: u16,
+    ) -> Result<(), &'static str> {
+        let end = usize::from(image.origin)
+            .checked_add(image.bytes.len())
+            .ok_or("image exceeds the segment")?;
+        if end > 0x1_0000 {
+            return Err("image exceeds the segment");
+        }
+        for (index, byte) in image.bytes.iter().enumerate() {
+            let offset = usize::from(image.origin) + index;
+            self.write_raw(Self::physical(segment, offset as u16), *byte);
+        }
+        self.changes.clear();
+        Ok(())
     }
 
     /// Copy declared data into memory without recording it as an execution

@@ -6,6 +6,7 @@
 
 pub mod assembler;
 pub mod cpu;
+pub mod decoder;
 pub mod diagnostics;
 pub mod encoder;
 pub mod execute;
@@ -16,6 +17,7 @@ pub mod instruction;
 pub mod lexer;
 pub mod memory;
 pub mod parser;
+pub mod prefetch;
 pub mod registers;
 pub mod serialize;
 pub mod symbols;
