@@ -95,9 +95,15 @@ const assetDir = join(dist, 'assets');
 const bundledEngines = existsSync(assetDir)
   ? readdirSync(assetDir).filter(name => /^engine-[\w-]+\.wasm$/.test(name))
   : [];
-if (existsSync(wasm) && !bundledEngines.some(name => readFileSync(join(assetDir, name)).equals(readFileSync(wasm)))) {
+const matchingEngine = existsSync(wasm)
+  ? bundledEngines.find(name => readFileSync(join(assetDir, name)).equals(readFileSync(wasm)))
+  : undefined;
+if (existsSync(wasm) && !matchingEngine) {
   fail('the fingerprinted WASM asset is missing or does not match dist/engine.wasm. Run npm run build:wasm before building.');
 }
+// Vite may put the engine URL in a shared JS chunk rather than the HTML entry.
+// Publish the verified fingerprint so deployment checks need not guess chunks.
+if (matchingEngine) writeFileSync(join(dist, 'engine-asset.txt'), `assets/${matchingEngine}\n`);
 
 if (!existsSync(join(dist, '.nojekyll'))) {
   writeFileSync(join(dist, '.nojekyll'), '');

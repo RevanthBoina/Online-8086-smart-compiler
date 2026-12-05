@@ -55,6 +55,7 @@ jobs:
           test -f dist/index.html
           test -f dist/404.html
           test -f dist/engine.wasm
+          test -f dist/engine-asset.txt
           test -f dist/.nojekyll
           grep -q '/Online-8086-smart-compiler/assets/' dist/compile/index.html
           grep -q 'compile/' dist/index.html
@@ -102,10 +103,11 @@ jobs:
             return 1
           }
           fetch "$base/compile/" "$temp/page"
-          script=$(grep -oE '/Online-8086-smart-compiler/assets/main-[A-Za-z0-9_-]+\.js' "$temp/page" | head -1)
-          test -n "$script"
-          fetch "https://revanthboina.github.io$script" "$temp/script"
-          wasm=$(grep -oE '/Online-8086-smart-compiler/assets/engine-[A-Za-z0-9_-]+\.wasm' "$temp/script" | head -1)
-          test -n "$wasm"
-          fetch "https://revanthboina.github.io$wasm" "$temp/engine.wasm"
+          fetch "$base/engine-asset.txt" "$temp/engine-asset.txt"
+          wasm=$(cat "$temp/engine-asset.txt")
+          if [[ ! "$wasm" =~ ^assets/engine-[A-Za-z0-9_-]+\.wasm$ ]]; then
+            echo "::error::Invalid fingerprinted engine path: $wasm"
+            exit 1
+          fi
+          fetch "$base/$wasm" "$temp/engine.wasm"
           test "$(head -c 4 "$temp/engine.wasm" | od -An -tx1 | tr -d ' \n')" = 0061736d
