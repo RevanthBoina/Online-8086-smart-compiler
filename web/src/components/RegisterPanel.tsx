@@ -32,6 +32,9 @@ const SEGMENT_ROWS: Row[] = [
   { label: 'SS', key: 'ss', bits: 16 },
 ];
 
+/** Registers whose natural display includes a segment base, so no signed form. */
+const ADDRESS_LIKE = new Set(['CS', 'DS', 'ES', 'SS', 'SP', 'BP', 'SI', 'DI']);
+
 /** How a byte register highlights when its parent word changed. */
 function parentOf(key: string): string | null {
   const map: Record<string, string> = { ah: 'AX', al: 'AX', bh: 'BX', bl: 'BX', ch: 'CX', cl: 'CX', dh: 'DX', dl: 'DX' };
@@ -43,24 +46,39 @@ function Cell({ row, registers, changed }: { row: Row; registers: Registers | nu
   const digits = row.bits === 16 ? 4 : 2;
   const parent = parentOf(row.key);
   const dirty = changed.has(row.label) || (parent !== null && changed.has(parent));
+  const text = hex(value, digits);
   return (
     <div className={`reg-cell ${row.bits === 8 ? 'byte' : ''} ${dirty ? 'changed' : ''}`} data-testid={`reg-${row.label}`}>
       <span className="reg-name">{row.label}</span>
-      <span className="reg-hex"><ValueInspector value={value} width={row.bits} label={row.label} address={['CS', 'DS', 'ES', 'SS', 'SP', 'BP', 'SI', 'DI'].includes(row.label)}>{hex(value, digits)}</ValueInspector></span>
-      <span className="reg-dec">{value}</span>
+      <span className="reg-hex" title={`${row.label} = ${text}h`}>
+        <ValueInspector
+          value={value}
+          width={row.bits}
+          label={row.label}
+          address={ADDRESS_LIKE.has(row.label)}
+        >
+          {text}
+        </ValueInspector>
+      </span>
+      <span className="reg-dec" title={`${row.label} as unsigned decimal`}>{value}</span>
     </div>
   );
 }
 
 /** Live register file read from the Rust engine. */
 export function RegisterPanel({ registers, changed, ip, ipChanged }: Props) {
+  const changedCount = changed.size;
   return (
     <section className="panel register-panel" aria-label="CPU registers">
       <div className="panel-heading">
-        <strong>Registers</strong>
-        <span className="tag">hex · dec</span>
+        <div className="panel-title">
+          <strong>Registers</strong>
+          <span className="tag">hex · dec</span>
+        </div>
+        {changedCount > 0 ? <span className="panel-meta" title="Registers written by the last step">{changedCount} written</span> : null}
       </div>
       <div className="panel-body">
+        <p className="group-label">General · 16 / 8 bit</p>
         <div className="reg-grid">
           {WORD_ROWS.map(row => (
             <div className="reg-group" key={row.parent.label}>
@@ -80,7 +98,7 @@ export function RegisterPanel({ registers, changed, ip, ipChanged }: Props) {
           ))}
         </div>
 
-        <p className="group-label">Segments</p>
+        <p className="group-label">Segment</p>
         <div className="reg-grid">
           {SEGMENT_ROWS.map(row => (
             <Cell key={row.label} row={row} registers={registers} changed={changed} />
@@ -90,7 +108,9 @@ export function RegisterPanel({ registers, changed, ip, ipChanged }: Props) {
         <p className="group-label">Instruction pointer</p>
         <div className={`reg-cell ip ${ipChanged ? 'changed' : ''}`} data-testid="reg-IP">
           <span className="reg-name">IP</span>
-          <span className="reg-hex"><ValueInspector value={ip} width={16} label="IP" address>{hex(ip)}</ValueInspector></span>
+          <span className="reg-hex" title={`IP = ${hex(ip)}h`}>
+            <ValueInspector value={ip} width={16} label="IP" address>{hex(ip)}</ValueInspector>
+          </span>
           <span className="reg-dec">{ip}</span>
         </div>
       </div>

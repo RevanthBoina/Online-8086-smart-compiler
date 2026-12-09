@@ -37,8 +37,11 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
   return (
     <section className="panel memory-panel" aria-label="Memory inspector">
       <div className="panel-heading">
-        <strong>Memory</strong>
-        <span className="tag">1 MiB · physical</span>
+        <div className="panel-title">
+          <strong>Memory</strong>
+          <span className="tag">1 MiB · physical</span>
+        </div>
+        <span className="panel-meta">16 B / row</span>
       </div>
       <div className="memory-toolbar">
         <form onSubmit={submit} className="memory-nav">
@@ -50,16 +53,14 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
             spellCheck={false}
             aria-label="Memory address in hexadecimal"
           />
-          <button type="submit" className="btn tiny">
-            Go
-          </button>
+          <button type="submit" className="btn tiny">Go</button>
         </form>
         <div className="memory-pager">
           <button type="button" className="btn tiny" onClick={() => onPage(-1)} disabled={memory.address === 0}>
             ← Prev
           </button>
           <span className="mono muted">
-            {hexAddress(memory.address)} – {hexAddress(memory.address + Math.max(0, memory.length - 1))}
+            {hexAddress(memory.address)}–{hexAddress(memory.address + Math.max(0, memory.length - 1))}
           </span>
           <button type="button" className="btn tiny" onClick={() => onPage(1)} disabled={memory.address + memory.length >= memory.memorySize}>
             Next →
@@ -69,19 +70,19 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
 
       <div className="memory-dump" role="table" aria-label="Memory bytes">
         <div className="memory-row head" role="row">
-          <span className="mem-address">ADDR</span>
+          <span className="mem-address" role="columnheader">ADDR</span>
           <span className="mem-bytes">
             {Array.from({ length: ROW_BYTES }, (_, index) => (
-              <span key={index} className="mem-byte head-cell">
+              <span key={index} className="mem-byte head-cell" aria-hidden="true">
                 {hex(index, 2)}
               </span>
             ))}
           </span>
-          <span className="mem-ascii">ASCII</span>
+          <span className="mem-ascii" role="columnheader">ASCII</span>
         </div>
         {rows.map(row => (
-          <div className="memory-row" role="row" key={row.address}>
-            <span className={`mem-address ${row.address === memoryAddress ? 'current' : ''}`}>
+          <div className={`memory-row ${row.address === memoryAddress ? 'current' : ''}`} role="row" key={row.address}>
+            <span className="mem-address" role="rowheader" aria-label={`Address ${hexAddress(row.address)}`}>
               {hexAddress(row.address)}
             </span>
             <span className="mem-bytes">
@@ -92,19 +93,27 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
                     key={address}
                     className={`mem-byte ${changedSet.has(address) ? 'changed' : ''} ${byte === 0 ? 'zero' : ''}`}
                     data-testid={`mem-${hexAddress(address)}`}
+                    role="cell"
                   >
-                    <ValueInspector label={`Memory ${hexAddress(address)}`} value={byte} width={8} wordValue={address + 1 < memory.address + memory.bytes.length ? byte + memory.bytes[address + 1 - memory.address] * 256 : undefined}>{hexByte(byte)}</ValueInspector>
+                    <ValueInspector
+                      label={`Memory ${hexAddress(address)}`}
+                      value={byte}
+                      width={8}
+                      wordValue={address + 1 < memory.address + memory.bytes.length ? byte + memory.bytes[address + 1 - memory.address] * 256 : undefined}
+                    >
+                      {hexByte(byte)}
+                    </ValueInspector>
                   </span>
                 );
               })}
             </span>
-            <span className="mem-ascii">{bytesToAscii(row.bytes)}</span>
+            <span className="mem-ascii" aria-hidden="true">{bytesToAscii(row.bytes)}</span>
           </div>
         ))}
       </div>
       <p className="memory-foot">
         {hasSession
-          ? `Showing ${memory.length} of ${memory.memorySize.toLocaleString()} bytes · highlighted bytes changed in the last step`
+          ? `${memory.length} of ${memory.memorySize.toLocaleString()} bytes · highlighted bytes changed in the last step`
           : 'Assemble a program to inspect memory.'}
       </p>
     </section>

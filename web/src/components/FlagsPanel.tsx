@@ -16,31 +16,36 @@ const FLAG_ROWS: Array<{ id: keyof Flags; label: string; name: string; hint: str
 
 /** The six status flags, exactly as the Rust engine reports them. */
 export function FlagsPanel({ flags, changed }: Props) {
+  const active = flags ? FLAG_ROWS.filter(row => flags[row.id]).length : 0;
   return (
     <section className="panel flags-panel" aria-label="CPU flags">
       <div className="panel-heading">
-        <strong>Flags</strong>
-        <span className="tag">status</span>
+        <div className="panel-title">
+          <strong>Flags</strong>
+          <span className="tag">status</span>
+        </div>
+        <span className="panel-meta">{flags ? `${active} of 6 set` : '—'}</span>
       </div>
       <div className="panel-body">
         <div className="flag-grid">
           {FLAG_ROWS.map(row => {
-            const active = flags ? flags[row.id] : false;
+            const on = flags ? flags[row.id] : false;
             return (
               <div
                 key={row.id}
-                className={`flag ${active ? 'on' : 'off'} ${changed.has(row.label) ? 'changed' : ''}`}
+                className={`flag ${on ? 'on' : 'off'} ${changed.has(row.label) ? 'changed' : ''}`}
                 data-testid={`flag-${row.label}`}
                 title={`${row.name} — ${row.hint}`}
+                aria-label={`${row.label} ${row.name} = ${on ? 1 : 0}`}
               >
                 <span className="flag-id">{row.label}</span>
-                <span className="flag-state">{active ? '1' : '0'}</span>
+                <span className="flag-state" aria-hidden="true">{on ? '1' : '0'}</span>
                 <span className="flag-name">{row.name}</span>
               </div>
             );
           })}
         </div>
-        {!flags ? <p className="muted small">Assemble a program to read the flag register.</p> : null}
+        {!flags ? <p className="memory-foot">Assemble a program to read the flag register.</p> : null}
       </div>
     </section>
   );

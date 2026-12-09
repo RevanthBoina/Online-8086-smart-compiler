@@ -62,8 +62,13 @@ export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props
   return (
     <section className="panel diagnostics-panel" aria-label="Diagnostics">
       <div className="panel-heading">
-        <strong>Diagnostics</strong>
-        <span className="tag">{busy ? 'working' : 'idle'}</span>
+        <div className="panel-title">
+          <strong>Diagnostics</strong>
+          <span className="tag">{busy ? 'working' : 'idle'}</span>
+        </div>
+        <span className="panel-meta">
+          {errors.length} err · {warnings.length} warn
+        </span>
       </div>
 
       <div className={`build-summary ${summary.tone}`} aria-live="polite" data-testid="build-summary">
