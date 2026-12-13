@@ -40,9 +40,16 @@ jobs:
           import re, pathlib
           raw = pathlib.Path('/tmp/report.log').read_text(errors='replace')
           text = re.sub(r'\x1b\[[0-9;]*m', '', raw)
-          keep = [l for l in text.splitlines() if re.search(r'(error|warning)(\[|:)|^test result|FAILED|^failures:|^---- |_status=|^== |panicked at|assertion|left:|right:', l)]
-          keep = [l for l in keep if ' ... ok' not in l]
-          for l in keep[:80]:
+          lines = text.splitlines()
+          out = []
+          for i, l in enumerate(lines):
+              if 'panicked at' in l:
+                  out.append(l)
+                  for j in range(i + 1, min(i + 5, len(lines))):
+                      if lines[j].strip().startswith('note:') or lines[j].startswith('----'):
+                          break
+                      out.append(lines[j])
+          for l in out[:80]:
               print('::error::S ' + l.replace('%', '%25').replace('\r', ' ')[:300])
           PY
           exit 0
