@@ -488,21 +488,18 @@ fn runtime_faults_carry_source_locations() {
 }
 
 #[test]
-fn writing_cs_is_rejected_even_if_a_program_is_constructed_manually() {
-    // `MOV CS, AX` cannot be assembled, so the program is built by hand. The
-    // bytes still encode `MOV BX, AX`; what stops execution is the IR.
-    let mut program = program("MOV AX, 1\nHLT");
-    program.instructions[0].mnemonic = Mnemonic::Mov;
-    program.instructions[0].operands.clear();
-    program.instructions[0].operands.push(ResolvedOperand::Register(Register::Cs));
-    program.instructions[0].operands.push(ResolvedOperand::Register(Register::Ax));
-    program.instructions[0].size = 2;
-    let mut session = ExecutionSession::new(program);
-    assert_eq!(
-        session.step(),
-        Err(RuntimeFault::InvalidRegisterWrite { register: Register::Cs, location: None })
-    );
-    assert_eq!(session.status(), ExecutionStatus::Faulted);
+fn writing_cs_is_rejected_before_it_can_reach_the_interpreter() {
+    // A program cannot load CS directly: the assembler rejects both the MOV and
+    // the POP form, so no session is ever created for them.
+    for source in ["MOV CS, AX", "POP CS"] {
+        let result = assembly_engine::assemble(source);
+        assert!(!result.succeeded(), "{source} should not assemble");
+        assert!(
+            result.diagnostics.iter().any(|d| d.code == "E3009"),
+            "{source}: {:#?}",
+            result.diagnostics
+        );
+    }
 }
 
 #[test]
