@@ -44,7 +44,7 @@ jobs:
           raw = pathlib.Path('/tmp/report.log').read_text(errors='replace')
           text = re.sub(r'\x1b\[[0-9;]*m', '', raw)
           lines = text.splitlines()
-          keep = [l for l in lines if re.search(r'(error|warning)(\[|:)|^Test Summary|FAIL |^failures:|^---- |^diff|left|right|_status=|^== ', l)]
+          keep = [l for l in lines if re.search(r'(error|warning)(\[|:)|^Test Summary|FAIL |^failures:|^---- |_status=|^== |^Diff in |^[-+]', l)]
           for l in keep[:70]:
               escaped = l.replace('%', '%25').replace('\r', ' ')[:300]
               print(f'::error::S {escaped}')
