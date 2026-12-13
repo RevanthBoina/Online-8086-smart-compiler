@@ -219,9 +219,16 @@ impl Cpu {
         let Some(index) = self.instruction_index(ip) else {
             return Err(self.boundary_fault(ip));
         };
-        if self.pipeline.queue.fetch_segment != self.registers.cs
-            || self.pipeline.queue.entries.front().is_some_and(|entry| entry.ip != ip)
-        {
+        // The queue is only reusable when it holds the bytes at `IP`. An empty
+        // queue (nothing fetched yet, or everything consumed) is stale by
+        // definition and must be refilled from `IP` instead of the old cursor.
+        let queue_matches = self
+            .pipeline
+            .queue
+            .entries
+            .front()
+            .is_some_and(|entry| entry.cs == self.registers.cs && entry.ip == ip);
+        if !queue_matches {
             self.pipeline.queue.flush(self.registers.cs, ip);
         }
         self.fill_queue();

@@ -356,11 +356,10 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
     assert_eq!(
         session.run(10),
         ExecutionStatus::Halted,
-        "fault: {:?} memory: {:?}",
-        session.fault(),
-        (0..12).map(|o| session.memory().read_byte(0, o)).collect::<Vec<_>>()
+        "fault: {:?}",
+        session.fault()
     );
-    assert!(session.fault().is_none(), "history lines: {:?}", session.history().iter().map(|r| (r.address, r.instruction.mnemonic, r.bytes.clone())).collect::<Vec<_>>());
+    assert!(session.fault().is_none());
     let last = session.last_record().expect("the HLT");
     assert_eq!(last.instruction.mnemonic, Mnemonic::Hlt);
 }
