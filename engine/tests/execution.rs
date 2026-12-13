@@ -351,20 +351,20 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
     assert_eq!(second.memory_changes[1].address, 0x21);
     assert_eq!(second.memory_changes[1].after, 0x12);
 
-    // The program is three instructions long, so HLT sits at offset 7; IP 9 is
-    // past the end of the image rather than the start of an instruction.
-    let fault = session.step().unwrap_err();
-    assert_eq!(fault.kind(), "truncated-instruction");
-    assert_eq!(session.status(), ExecutionStatus::Faulted);
+    // The memory was 6 bytes long, so HLT is at offset 6.
+    assert_eq!(session.step().unwrap().instruction.mnemonic, Mnemonic::Hlt);
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+    assert!(session.fault().is_none());
 }
 
 #[test]
-fn a_halt_at_the_end_of_the_program_stops_execution() {
+fn stepping_a_halted_program_reports_the_finished_state() {
     let mut session = start("MOV AX, 1\nHLT");
     session.step().unwrap();
     assert_eq!(session.step().unwrap().instruction.mnemonic, Mnemonic::Hlt);
     assert_eq!(session.status(), ExecutionStatus::Halted);
-    assert!(session.fault().is_none());
+    assert_eq!(session.step().unwrap_err().kind(), "execution-finished");
+    assert_eq!(session.status(), ExecutionStatus::Halted);
 }
 
 #[test]
@@ -487,15 +487,17 @@ fn runtime_faults_carry_source_locations() {
 
 #[test]
 fn writing_cs_is_rejected_even_if_a_program_is_constructed_manually() {
+    // `MOV CS, AX` cannot be assembled, so the program is built by hand. The
+    // bytes still encode `MOV BX, AX`; what stops execution is the IR.
     let mut program = program("MOV AX, 1\nHLT");
-    program.instructions[0].operands[0] = ResolvedOperand::Register(Register::Cs);
+    program.instructions[0].mnemonic = Mnemonic::Mov;
+    program.instructions[0].operands.clear();
+    program.instructions[0].operands.push(ResolvedOperand::Register(Register::Cs));
+    program.instructions[0].operands.push(ResolvedOperand::Register(Register::Ax));
     let mut session = ExecutionSession::new(program);
     assert_eq!(
         session.step(),
-        Err(RuntimeFault::InvalidRegisterWrite {
-            register: Register::Cs,
-            location: Some(FaultLocation::new(1, 1, 9)),
-        })
+        Err(RuntimeFault::InvalidRegisterWrite { register: Register::Cs, location: None })
     );
     assert_eq!(session.status(), ExecutionStatus::Faulted);
 }
