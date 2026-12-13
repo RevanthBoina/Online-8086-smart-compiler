@@ -156,7 +156,7 @@ fn logical_operations_clear_carry_overflow_and_auxiliary() {
         ("OR AX, 0", false),
         ("XOR AX, AX", true),
     ] {
-        let session = halted(&format!("MOV AX, 7FFFh\nADD AX, 1\n{operation}\nHLT"));
+        let session = halted_session(&format!("MOV AX, 7FFFh\nADD AX, 1\n{operation}\nHLT"));
         let flags = session.flags();
         assert!(!flags.carry, "{operation}");
         assert!(!flags.overflow, "{operation}");
@@ -244,7 +244,7 @@ fn direct_jump_skips_fall_through_code() {
 fn conditional_jump_conditions_are_exact() {
     fn takes(prefix: &str, jump: &str, taken: bool) {
         let source = format!("{prefix}\n{jump} target\nMOV BX, 1\nHLT\ntarget:\nMOV BX, 2\nHLT");
-        let session = halted(&source);
+        let session = halted_session(&source);
         assert_eq!(
             session.registers().bx,
             if taken { 2 } else { 1 },

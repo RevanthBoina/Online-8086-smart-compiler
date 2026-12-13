@@ -545,9 +545,9 @@ mod tests {
     #[test]
     fn session_state_and_step_report_real_values() {
         assemble_source("MOV AX, 5\nADD AX, 10\nHLT");
-        let state = read_result(engine_session_state());
+        let state = unsafe { read_result(engine_session_state()) };
         assert!(state.contains("\"status\":\"ready\""), "{state}");
-        let stepped = read_result(engine_step());
+        let stepped = unsafe { read_result(engine_step()) };
         assert!(stepped.contains("\"ax\":5"), "{stepped}");
         assert!(stepped.contains("\"ip\":3"), "{stepped}");
     }
@@ -555,7 +555,7 @@ mod tests {
     #[test]
     fn run_reports_paused_status_when_budget_runs_out() {
         assemble_source("again: JMP again");
-        let state = read_result(engine_run(3));
+        let state = unsafe { read_result(engine_run(3)) };
         assert!(state.contains("\"status\":\"paused\""), "{state}");
         assert!(state.contains("\"stepCount\":3"), "{state}");
         assert!(state.contains("\"resumable\":true"), "{state}");
@@ -564,8 +564,8 @@ mod tests {
     #[test]
     fn reset_clears_registers() {
         assemble_source("MOV AX, 5\nHLT");
-        read_result(engine_step());
-        let state = read_result(engine_reset());
+        let _ = unsafe { read_result(engine_step()) };
+        let state = unsafe { read_result(engine_reset()) };
         assert!(state.contains("\"ax\":0"), "{state}");
         assert!(state.contains("\"status\":\"ready\""), "{state}");
     }
@@ -573,9 +573,9 @@ mod tests {
     #[test]
     fn memory_reads_are_bounded() {
         assemble_source("value: DB 1, 2, 3\nHLT");
-        let window = read_result(engine_read_memory(0, 8));
+        let window = unsafe { read_result(engine_read_memory(0, 8)) };
         assert!(window.contains("\"bytes\":[1,2,3,0,0,0,0,0]"), "{window}");
-        let clamped = read_result(engine_read_memory(0, 999_999));
+        let clamped = unsafe { read_result(engine_read_memory(0, 999_999)) };
         assert!(clamped.contains("\"length\":4096"), "{clamped}");
     }
 
@@ -596,9 +596,9 @@ mod tests {
     #[test]
     fn commands_without_a_session_report_no_session() {
         engine_reset_allocator();
-        let json = read_result(engine_session_state());
+        let json = unsafe { read_result(engine_session_state()) };
         assert!(json.contains("no-session"), "{json}");
-        let json = read_result(engine_step());
+        let json = unsafe { read_result(engine_step()) };
         assert!(json.contains("no-session"), "{json}");
     }
 
@@ -606,7 +606,7 @@ mod tests {
     fn results_are_replaced_rather_than_accumulated() {
         engine_reset_allocator();
         for _ in 0..50 {
-            let _ = read_result(engine_supported_mnemonics());
+            let _ = unsafe { read_result(engine_supported_mnemonics()) };
             assert_eq!(engine_live_allocations(), 1);
         }
         engine_reset_allocator();
