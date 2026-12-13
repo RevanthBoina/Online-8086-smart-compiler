@@ -4,49 +4,25 @@ on:
   push:
     branches: ['arena/757e67e9-online-8086-smart-compiler']
 permissions:
-  contents: read
+  contents: write
 jobs:
-  report:
+  format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.88.0'
-          components: rustfmt, clippy
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: run checks
+          components: rustfmt
+      - name: Format the Rust sources
         shell: bash
         run: |
-          set +e
-          : > /tmp/report.log
-          echo "== fmt" >> /tmp/report.log
-          cargo fmt --all -- --check >> /tmp/report.log 2>&1
-          echo "fmt_status=$?" >> /tmp/report.log
-          echo "== clippy" >> /tmp/report.log
-          cargo clippy --workspace --all-targets --message-format short -- -D warnings >> /tmp/report.log 2>&1
-          echo "clippy_status=$?" >> /tmp/report.log
-          echo "== test" >> /tmp/report.log
-          cargo test --workspace >> /tmp/report.log 2>&1
-          echo "test_status=$?" >> /tmp/report.log
-          echo "== wasm" >> /tmp/report.log
-          npm run build:wasm >> /tmp/report.log 2>&1
-          echo "wasm_status=$?" >> /tmp/report.log
-          echo "== npm test" >> /tmp/report.log
-          npm ci --no-audit --no-fund >> /tmp/report.log 2>&1
-          npm test >> /tmp/report.log 2>&1
-          echo "npmtest_status=$?" >> /tmp/report.log
-          python3 - <<'PY'
-          import re, pathlib
-          raw = pathlib.Path('/tmp/report.log').read_text(errors='replace')
-          text = re.sub(r'\x1b\[[0-9;]*m', '', raw)
-          lines = text.splitlines()
-          keep = [l for l in lines if re.search(r'(error|warning)(\[|:)|^Test Summary|FAIL |^failures:|^---- |_status=|^== |^Diff in |^[-+]', l)]
-          for l in keep[:70]:
-              escaped = l.replace('%', '%25').replace('\r', ' ')[:300]
-              print(f'::error::S {escaped}')
-          PY
-          exit 0
+          cargo fmt --all
+          if git diff --quiet; then
+            echo "already formatted"
+          else
+            git config user.name "rustfmt"
+            git config user.email "actions@users.noreply.github.com"
+            git commit -am "Apply rustfmt [skip ci]"
+            git push
+          fi
