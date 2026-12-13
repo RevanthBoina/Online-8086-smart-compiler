@@ -353,7 +353,12 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
 
     // The store is six bytes, so the HLT that follows it is the last
     // instruction; running the rest of the program reaches it.
-    assert_eq!(session.run(10), ExecutionStatus::Halted);
+    assert_eq!(
+        session.run(10),
+        ExecutionStatus::Halted,
+        "fault: {:?}",
+        session.fault()
+    );
     assert!(session.fault().is_none());
     let last = session.last_record().expect("the HLT");
     assert_eq!(last.instruction.mnemonic, Mnemonic::Hlt);
@@ -489,9 +494,9 @@ fn runtime_faults_carry_source_locations() {
 
 #[test]
 fn writing_cs_is_rejected_before_it_can_reach_the_interpreter() {
-    // A program cannot load CS directly: the assembler rejects both the MOV and
-    // the POP form, so no session is ever created for them.
-    for source in ["MOV CS, AX", "POP CS"] {
+    // `MOV CS, AX` cannot be assembled at all. (`POP CS` does assemble and
+    // faults at run time; it is covered by the stack tests.)
+    for source in ["MOV CS, AX"] {
         let result = assembly_engine::assemble(source);
         assert!(!result.succeeded(), "{source} should not assemble");
         assert!(
