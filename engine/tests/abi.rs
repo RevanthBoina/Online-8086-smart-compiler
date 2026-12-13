@@ -174,7 +174,10 @@ fn memory_reads_return_actual_memory_values() {
     engine_reset_allocator();
     assemble("value: DW 1234h\nMOV AX, [value]\nHLT");
     let window = result(engine_read_memory(0, 4));
-    assert!(window.contains("\"bytes\":[52,18,0,0]"), "{window}");
+    // `DW 1234h` is stored little-endian at offset 0, immediately followed by
+    // the first two bytes of `MOV AX, [value]` (8B 06), because code and data
+    // are one flat image in memory.
+    assert!(window.contains("\"bytes\":[52,18,139,6]"), "{window}");
     assert_eq!(number(&window, "address"), 0);
     assert_eq!(number(&window, "memorySize"), 0x10_0000);
     let state = result(engine_run(100));
