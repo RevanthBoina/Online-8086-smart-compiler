@@ -239,8 +239,11 @@ impl Cpu {
             match decode(&bytes, ip) {
                 Ok(decoded) => break decoded,
                 Err(DecodeError::Truncated { .. }) => {
+                    // Only a truncation at the very end of the loaded image is
+                    // a property of the program; anywhere else the zeroed byte
+                    // after it is simply not a valid instruction.
                     let consumed = u32::from(ip) + bytes.len() as u32;
-                    if consumed >= image_end {
+                    if consumed >= image_end && image_end < 0x1_0000 {
                         return Err(RuntimeFault::execution_error(
                             ip,
                             "truncated-instruction",
