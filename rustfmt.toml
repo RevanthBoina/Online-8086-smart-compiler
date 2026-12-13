@@ -1,0 +1,5 @@
+# Match the project's dense, column-aligned style: keep calls, structs and
+# matches on one line as long as they fit within 100 columns instead of
+# applying rustfmt's conservative small-heuristics widths.
+max_width = 100
+use_small_heuristics = "Max"
