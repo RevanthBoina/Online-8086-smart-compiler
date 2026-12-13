@@ -44,27 +44,17 @@ impl SymbolTable {
     ) -> Result<(), DuplicateSymbol<'_>> {
         let key = normalize(name);
         if let Some(&position) = self.index.get(&key) {
-            return Err(DuplicateSymbol {
-                existing: &self.entries[position],
-            });
+            return Err(DuplicateSymbol { existing: &self.entries[position] });
         }
 
         let position = self.entries.len();
-        self.entries.push(SymbolEntry {
-            name: name.to_string(),
-            address,
-            kind,
-            size,
-            span,
-        });
+        self.entries.push(SymbolEntry { name: name.to_string(), address, kind, size, span });
         self.index.insert(key, position);
         Ok(())
     }
 
     pub fn resolve(&self, name: &str) -> Option<&SymbolEntry> {
-        self.index
-            .get(&normalize(name))
-            .map(|position| &self.entries[*position])
+        self.index.get(&normalize(name)).map(|position| &self.entries[*position])
     }
 
     /// Update metadata for labels that turned out to name data declarations.
@@ -117,9 +107,7 @@ mod tests {
     #[test]
     fn resolves_names_case_insensitively() {
         let mut table = SymbolTable::new();
-        table
-            .define("Start", 4, SymbolKind::Label, 0, span(0))
-            .unwrap();
+        table.define("Start", 4, SymbolKind::Label, 0, span(0)).unwrap();
         assert_eq!(table.resolve("START").unwrap().address, 4);
         assert_eq!(table.resolve("start").unwrap().span, span(0));
     }
@@ -127,12 +115,8 @@ mod tests {
     #[test]
     fn rejects_duplicate_names_with_different_case() {
         let mut table = SymbolTable::new();
-        table
-            .define("loop_start", 0, SymbolKind::Label, 0, span(0))
-            .unwrap();
-        let duplicate = table
-            .define("LOOP_START", 2, SymbolKind::Label, 0, span(2))
-            .unwrap_err();
+        table.define("loop_start", 0, SymbolKind::Label, 0, span(0)).unwrap();
+        let duplicate = table.define("LOOP_START", 2, SymbolKind::Label, 0, span(2)).unwrap_err();
         assert_eq!(duplicate.existing.span, span(0));
         assert_eq!(table.len(), 1);
     }
@@ -140,9 +124,7 @@ mod tests {
     #[test]
     fn updates_data_labels_with_their_byte_size() {
         let mut table = SymbolTable::new();
-        table
-            .define("A1", 0, SymbolKind::Label, 0, span(0))
-            .unwrap();
+        table.define("A1", 0, SymbolKind::Label, 0, span(0)).unwrap();
         table.set_kind_and_size("A1", SymbolKind::Data, 1);
         let info = table.info();
         assert_eq!(info[0].kind, SymbolKind::Data);

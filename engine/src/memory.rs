@@ -39,10 +39,7 @@ impl Default for Memory {
 
 impl Memory {
     pub fn new() -> Self {
-        Self {
-            bytes: vec![0; MEMORY_SIZE].into_boxed_slice(),
-            changes: Vec::new(),
-        }
+        Self { bytes: vec![0; MEMORY_SIZE].into_boxed_slice(), changes: Vec::new() }
     }
 
     pub fn read_physical_byte(&self, address: u32) -> u8 {
@@ -54,11 +51,7 @@ impl Memory {
         let before = self.bytes[address as usize];
         if before != value {
             self.bytes[address as usize] = value;
-            self.changes.push(MemoryChange {
-                address,
-                before,
-                after: value,
-            });
+            self.changes.push(MemoryChange { address, before, after: value });
         }
     }
 
@@ -89,10 +82,7 @@ impl Memory {
 
     /// Load a validated flat image at its segment-relative origin without
     /// recording setup as executed writes.
-    pub fn load_encoded_image(
-        &mut self,
-        image: &EncodedProgram,
-    ) -> Result<(), &'static str> {
+    pub fn load_encoded_image(&mut self, image: &EncodedProgram) -> Result<(), &'static str> {
         self.load_image_bytes(image, None)
     }
 

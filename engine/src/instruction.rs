@@ -300,16 +300,11 @@ mod enum_tests {
     #[test]
     fn every_alias_resolves_and_every_variant_has_an_alias() {
         for alias in MNEMONIC_ALIASES {
-            assert!(
-                Mnemonic::from_name(alias).is_some(),
-                "alias {alias} does not resolve"
-            );
+            assert!(Mnemonic::from_name(alias).is_some(), "alias {alias} does not resolve");
         }
         for mnemonic in ALL_MNEMONICS {
             assert!(
-                MNEMONIC_ALIASES
-                    .iter()
-                    .any(|alias| Mnemonic::from_name(alias) == Some(*mnemonic)),
+                MNEMONIC_ALIASES.iter().any(|alias| Mnemonic::from_name(alias) == Some(*mnemonic)),
                 "{mnemonic:?} has no spelling in MNEMONIC_ALIASES"
             );
             // `as_str` must round-trip through `from_name`.
@@ -512,21 +507,11 @@ pub struct Expr {
 
 impl Expr {
     pub fn constant(value: i64, span: Span) -> Self {
-        Self {
-            symbol: None,
-            addend: value,
-            offset_of: false,
-            span,
-        }
+        Self { symbol: None, addend: value, offset_of: false, span }
     }
 
     pub fn symbol(name: String, addend: i64, offset_of: bool, span: Span) -> Self {
-        Self {
-            symbol: Some(name),
-            addend,
-            offset_of,
-            span,
-        }
+        Self { symbol: Some(name), addend, offset_of, span }
     }
 }
 
@@ -766,10 +751,7 @@ pub fn is_reserved_name(name: &str) -> bool {
     Register::from_name(name).is_some()
         || Mnemonic::from_name(name).is_some()
         || DataDirective::from_name(name).is_some()
-        || matches!(
-            name.to_ascii_uppercase().as_str(),
-            "PTR" | "OFFSET" | "BYTE" | "WORD"
-        )
+        || matches!(name.to_ascii_uppercase().as_str(), "PTR" | "OFFSET" | "BYTE" | "WORD")
 }
 
 /// Mnemonics that are real *8086* instructions but not implemented by this

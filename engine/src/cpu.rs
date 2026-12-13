@@ -99,13 +99,11 @@ impl Cpu {
     pub fn try_new(program: AssembledProgram) -> Result<Self, EncodingError> {
         let image = encode(&program)?;
         let mut memory = Memory::new();
-        memory
-            .load_encoded_image(&image)
-            .map_err(|message| EncodingError {
-                address: image.origin,
-                span: Span::new(0, 1, 1, 0),
-                message: message.to_string(),
-            })?;
+        memory.load_encoded_image(&image).map_err(|message| EncodingError {
+            address: image.origin,
+            span: Span::new(0, 1, 1, 0),
+            message: message.to_string(),
+        })?;
         let meta = program
             .instructions
             .iter()
@@ -123,10 +121,7 @@ impl Cpu {
             stage: "ready",
         };
         Ok(Self {
-            registers: Registers {
-                sp: INITIAL_SP,
-                ..Registers::default()
-            },
+            registers: Registers { sp: INITIAL_SP, ..Registers::default() },
             flags: Flags::default(),
             memory,
             ip: program.entry,
@@ -154,10 +149,7 @@ impl Cpu {
     }
 
     fn instruction_index(&self, address: u16) -> Option<usize> {
-        self.image
-            .instructions
-            .iter()
-            .position(|instruction| instruction.address == address)
+        self.image.instructions.iter().position(|instruction| instruction.address == address)
     }
 
     fn in_data(&self, address: u16) -> bool {
@@ -170,10 +162,7 @@ impl Cpu {
     /// Why `address` cannot begin an instruction.
     fn boundary_fault(&self, address: u16) -> RuntimeFault {
         if self.in_data(address) {
-            return RuntimeFault::InstructionPointerInData {
-                ip: address,
-                location: None,
-            };
+            return RuntimeFault::InstructionPointerInData { ip: address, location: None };
         }
         // Inside an instruction but not at its first byte: the 8086 would
         // happily decode whatever byte follows, but this interpreter requires a
@@ -194,10 +183,7 @@ impl Cpu {
                 ),
             );
         }
-        RuntimeFault::InvalidInstructionPointer {
-            ip: address,
-            location: None,
-        }
+        RuntimeFault::InvalidInstructionPointer { ip: address, location: None }
     }
 
     fn fill_queue(&mut self) {
@@ -229,12 +215,7 @@ impl Cpu {
         };
         self.patched = false;
         if self.pipeline.queue.fetch_segment != self.registers.cs
-            || self
-                .pipeline
-                .queue
-                .entries
-                .front()
-                .is_some_and(|entry| entry.ip != ip)
+            || self.pipeline.queue.entries.front().is_some_and(|entry| entry.ip != ip)
         {
             self.pipeline.queue.flush(self.registers.cs, ip);
         }
@@ -406,13 +387,13 @@ impl Cpu {
         // A program that assembled cleanly encodes; an encoding failure here
         // means the encoder and the layout disagree, which is a compiler bug.
         let image = encode(&program)?;
-        self.memory
-            .load_code_bytes(&image, self.registers.cs)
-            .map_err(|message| EncodingError {
+        self.memory.load_code_bytes(&image, self.registers.cs).map_err(|message| {
+            EncodingError {
                 address: image.origin,
                 span: Span::new(0, 1, 1, 0),
                 message: message.to_string(),
-            })?;
+            }
+        })?;
         self.meta = program
             .instructions
             .iter()

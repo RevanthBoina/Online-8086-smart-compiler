@@ -252,10 +252,7 @@ fn history_reports_bounded_step_records() {
     assert_eq!(number(&history, "historyLimit"), 256);
     assert_eq!(number(&history, "droppedHistory"), 0);
     assert_eq!(history.matches("\"mnemonic\"").count(), 3);
-    assert!(
-        history.contains("\"ipBefore\":0,\"ipAfter\":3"),
-        "{history}"
-    );
+    assert!(history.contains("\"ipBefore\":0,\"ipAfter\":3"), "{history}");
     assert!(history.contains("\"memoryChanges\":[]"), "{history}");
 }
 
@@ -300,11 +297,7 @@ fn clearing_a_session_is_reported() {
 fn the_boundary_does_not_leak_allocations() {
     engine_reset_allocator();
     for step in 0..20 {
-        assemble(if step % 2 == 0 {
-            "MOV AX, 5\nHLT"
-        } else {
-            "NOPE"
-        });
+        assemble(if step % 2 == 0 { "MOV AX, 5\nHLT" } else { "NOPE" });
         result(engine_session_state());
         result(engine_read_memory(0, 32));
         result(engine_history());
@@ -333,10 +326,7 @@ fn encoding_is_non_mutating_and_reports_binary() {
         engine_dealloc(ptr, source.len());
         output
     };
-    assert!(
-        output.contains("\"hex\":\"B8341289C301D8F4ABCD3412\""),
-        "{output}"
-    );
+    assert!(output.contains("\"hex\":\"B8341289C301D8F4ABCD3412\""), "{output}");
     assert_eq!(before, result(engine_session_state()));
     engine_reset_allocator();
 }

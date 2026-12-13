@@ -88,11 +88,7 @@ struct Builder {
 }
 impl Builder {
     fn new(opcode: u8) -> Self {
-        Self {
-            bytes: vec![opcode],
-            modrm: None,
-            fields: vec![],
-        }
+        Self { bytes: vec![opcode], modrm: None, fields: vec![] }
     }
     fn number(&mut self, kind: &'static str, value: i64, width: u8) {
         let offset = self.bytes.len();
@@ -100,27 +96,15 @@ impl Builder {
         if width == 16 {
             self.bytes.push((value >> 8) as u8)
         }
-        self.fields.push(Field {
-            kind,
-            offset,
-            width,
-            value,
-        });
+        self.fields.push(Field { kind, offset, width, value });
     }
     fn rm(&mut self, op: &O, field: u8) -> Result<(), String> {
         self.modrm = Some(self.bytes.len());
         match op {
-            O::Register(r) => self
-                .bytes
-                .push(0xc0 | (field << 3) | reg(*r).ok_or("invalid general register")?),
-            O::Memory {
-                base,
-                index,
-                displacement,
-                direct_address,
-                displacement_bytes,
-                ..
-            } => {
+            O::Register(r) => {
+                self.bytes.push(0xc0 | (field << 3) | reg(*r).ok_or("invalid general register")?)
+            }
+            O::Memory { base, index, displacement, direct_address, displacement_bytes, .. } => {
                 let code = match (base, index) {
                     (Some(R::Bx), Some(R::Si)) => 0,
                     (Some(R::Bx), Some(R::Di)) => 1,
@@ -152,11 +136,7 @@ impl Builder {
                 // emitted whenever the operand is direct.
                 if *displacement_bytes != 0 || direct_address.is_some() {
                     self.number(
-                        if direct_address.is_some() {
-                            "address"
-                        } else {
-                            "displacement"
-                        },
+                        if direct_address.is_some() { "address" } else { "displacement" },
                         i64::from(*displacement),
                         *displacement_bytes * 8,
                     );
@@ -236,11 +216,7 @@ fn encode_instruction(i: &AssembledInstruction) -> Result<EncodedInstruction, St
             let op = first()?;
             if let Some(r) = reg_op(op) {
                 if let Some(n) = segment(r) {
-                    Builder::new(if i.mnemonic == M::Push {
-                        0x06 + n * 8
-                    } else {
-                        0x07 + n * 8
-                    })
+                    Builder::new(if i.mnemonic == M::Push { 0x06 + n * 8 } else { 0x07 + n * 8 })
                 } else {
                     Builder::new(if i.mnemonic == M::Push {
                         0x50 + reg(r).ok_or("invalid register")?
@@ -296,12 +272,7 @@ fn encode_instruction(i: &AssembledInstruction) -> Result<EncodedInstruction, St
                 _ => unreachable!(),
             };
             let mut b = Builder::new(
-                0xd0 + word(op.size())
-                    + if matches!(count, O::Register(R::Cl)) {
-                        2
-                    } else {
-                        0
-                    },
+                0xd0 + word(op.size()) + if matches!(count, O::Register(R::Cl)) { 2 } else { 0 },
             );
             b.rm(op, ext)?;
             b
@@ -374,11 +345,7 @@ fn encode_instruction(i: &AssembledInstruction) -> Result<EncodedInstruction, St
         _ => return Err("unsupported instruction".into()),
     };
     if b.bytes.len() != i.size as usize {
-        return Err(format!(
-            "encoded {} bytes but layout reserved {}",
-            b.bytes.len(),
-            i.size
-        ));
+        return Err(format!("encoded {} bytes but layout reserved {}", b.bytes.len(), i.size));
     }
     Ok(EncodedInstruction {
         address: i.address,
@@ -399,13 +366,11 @@ pub fn encode(program: &AssembledProgram) -> Result<EncodedProgram, EncodingErro
     let mut instructions = Vec::new();
     let mut put = |address: u16, bytes: &[u8], span: Span| -> Result<(), EncodingError> {
         let start = usize::from(address);
-        let end = start
-            .checked_add(bytes.len())
-            .ok_or_else(|| EncodingError {
-                address,
-                span,
-                message: "range overflow".into(),
-            })?;
+        let end = start.checked_add(bytes.len()).ok_or_else(|| EncodingError {
+            address,
+            span,
+            message: "range overflow".into(),
+        })?;
         if start < usize::from(program.origin) || end > 65536 {
             return Err(EncodingError {
                 address,

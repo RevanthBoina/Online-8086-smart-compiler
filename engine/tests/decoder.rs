@@ -18,11 +18,7 @@ fn golden_program_decodes_from_bytes() {
         mov.operands,
         vec![
             ResolvedOperand::Register(Register::Ax),
-            ResolvedOperand::Immediate {
-                value: 0x1234,
-                size: Size::Word,
-                offset_of: false
-            }
+            ResolvedOperand::Immediate { value: 0x1234, size: Size::Word, offset_of: false }
         ]
     );
 }
@@ -79,11 +75,7 @@ fn decoded_families_match_encoded_mnemonics_and_lengths() {
     ];
     for source in sources {
         let assembled = assemble(source);
-        assert!(
-            assembled.succeeded(),
-            "{source}: {:?}",
-            assembled.diagnostics
-        );
+        assert!(assembled.succeeded(), "{source}: {:?}", assembled.diagnostics);
         let program = assembled.program.unwrap();
         let encoded = encode(&program).unwrap();
         let instruction = &program.instructions[0];
@@ -107,22 +99,10 @@ fn handles_signed_displacement_relative_targets_and_errors() {
         }
     ));
     let branch = decode(&[0x75, 0xfc], 2).unwrap();
-    assert!(matches!(
-        branch.operands[0],
-        ResolvedOperand::Immediate { value: 0, .. }
-    ));
-    assert!(matches!(
-        decode(&[0xb8, 0x34], 0),
-        Err(DecodeError::Truncated { .. })
-    ));
-    assert!(matches!(
-        decode(&[0x60], 0),
-        Err(DecodeError::InvalidOpcode { opcode: 0x60 })
-    ));
-    assert!(matches!(
-        decode(&[0xc7, 0xc8, 0, 0], 0),
-        Err(DecodeError::InvalidEncoding { .. })
-    ));
+    assert!(matches!(branch.operands[0], ResolvedOperand::Immediate { value: 0, .. }));
+    assert!(matches!(decode(&[0xb8, 0x34], 0), Err(DecodeError::Truncated { .. })));
+    assert!(matches!(decode(&[0x60], 0), Err(DecodeError::InvalidOpcode { opcode: 0x60 })));
+    assert!(matches!(decode(&[0xc7, 0xc8, 0, 0], 0), Err(DecodeError::InvalidEncoding { .. })));
 }
 
 #[test]
@@ -156,12 +136,6 @@ fn every_encoded_instruction_decodes_to_itself() {
 
 #[test]
 fn decoding_reports_truncation_and_invalid_opcodes() {
-    assert!(matches!(
-        decode(&[0xb8, 0x34], 0),
-        Err(DecodeError::Truncated { .. })
-    ));
-    assert!(matches!(
-        decode(&[0xd6], 0),
-        Err(DecodeError::InvalidOpcode { opcode: 0xd6 })
-    ));
+    assert!(matches!(decode(&[0xb8, 0x34], 0), Err(DecodeError::Truncated { .. })));
+    assert!(matches!(decode(&[0xd6], 0), Err(DecodeError::InvalidOpcode { opcode: 0xd6 })));
 }

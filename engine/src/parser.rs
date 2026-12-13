@@ -18,19 +18,9 @@ pub struct ParseResult {
 }
 
 pub fn parse(tokens: &[Token]) -> ParseResult {
-    let mut parser = Parser {
-        tokens,
-        position: 0,
-        diagnostics: Vec::new(),
-        items: Vec::new(),
-    };
+    let mut parser = Parser { tokens, position: 0, diagnostics: Vec::new(), items: Vec::new() };
     parser.run();
-    ParseResult {
-        program: Program {
-            items: parser.items,
-        },
-        diagnostics: parser.diagnostics,
-    }
+    ParseResult { program: Program { items: parser.items }, diagnostics: parser.diagnostics }
 }
 
 struct Parser<'a> {
@@ -56,10 +46,7 @@ impl Parser<'_> {
             (self.current_kind(), self.peek_kind(1))
         {
             let name = name.clone();
-            let span = self
-                .current()
-                .span
-                .merge(self.tokens[self.position + 1].span);
+            let span = self.current().span.merge(self.tokens[self.position + 1].span);
             self.position += 2;
 
             if crate::instruction::is_reserved_name(&name) {
@@ -69,10 +56,7 @@ impl Parser<'_> {
                     span,
                 ));
             } else {
-                self.items.push(Item {
-                    kind: ItemKind::Label(name),
-                    span,
-                });
+                self.items.push(Item { kind: ItemKind::Label(name), span });
             }
 
             if self.at_line_end() {
@@ -110,10 +94,7 @@ impl Parser<'_> {
                     first.span,
                 ));
                 if !crate::instruction::is_reserved_name(word) {
-                    self.items.push(Item {
-                        kind: ItemKind::Label(word.clone()),
-                        span: first.span,
-                    });
+                    self.items.push(Item { kind: ItemKind::Label(word.clone()), span: first.span });
                 }
                 self.advance();
                 self.parse_line();
@@ -166,13 +147,9 @@ impl Parser<'_> {
                     format!("instruction '{upper}' is not supported yet"),
                 )
             } else {
-                (
-                    codes::UNKNOWN_INSTRUCTION,
-                    format!("unknown instruction '{word}'"),
-                )
+                (codes::UNKNOWN_INSTRUCTION, format!("unknown instruction '{word}'"))
             };
-            self.diagnostics
-                .push(Diagnostic::error(code, message, span));
+            self.diagnostics.push(Diagnostic::error(code, message, span));
             self.skip_line();
             return true;
         };
@@ -263,10 +240,7 @@ impl Parser<'_> {
                 TokenKind::Number(number) => {
                     let number_span = self.current().span;
                     self.advance();
-                    Some(DataValue::Integer(
-                        sign * number,
-                        value_start.merge(number_span),
-                    ))
+                    Some(DataValue::Integer(sign * number, value_start.merge(number_span)))
                 }
                 TokenKind::Question => {
                     if sign < 0 {
@@ -342,10 +316,7 @@ impl Parser<'_> {
             let Some(value) = value else {
                 self.diagnostics.push(Diagnostic::error(
                     codes::INVALID_DATA_VALUE,
-                    format!(
-                        "expected a data value, found {}",
-                        self.current_kind().describe()
-                    ),
+                    format!("expected a data value, found {}", self.current_kind().describe()),
                     self.current().span,
                 ));
                 self.skip_line();
@@ -372,11 +343,7 @@ impl Parser<'_> {
         let end = self.tokens[self.position.saturating_sub(1)].span;
         let declaration_span = span.merge(end);
         self.items.push(Item {
-            kind: ItemKind::Data(DataDeclaration {
-                directive,
-                values,
-                span: declaration_span,
-            }),
+            kind: ItemKind::Data(DataDeclaration { directive, values, span: declaration_span }),
             span: declaration_span,
         });
         false
@@ -439,11 +406,7 @@ impl Parser<'_> {
                     return self.parse_operand();
                 }
                 if matches!(upper.as_str(), "BYTE" | "WORD") {
-                    let size = if upper == "BYTE" {
-                        Size::Byte
-                    } else {
-                        Size::Word
-                    };
+                    let size = if upper == "BYTE" { Size::Byte } else { Size::Word };
                     let qualifier_span = self.current().span;
                     self.advance();
                     if !matches!(self.current_kind(), TokenKind::Identifier(ptr) if ptr.eq_ignore_ascii_case("PTR"))
@@ -578,10 +541,7 @@ impl Parser<'_> {
         self.advance();
         if let TokenKind::Number(value) = self.current_kind().clone() {
             self.advance();
-            (
-                sign * value,
-                Some(sign_span.merge(self.tokens[self.position - 1].span)),
-            )
+            (sign * value, Some(sign_span.merge(self.tokens[self.position - 1].span)))
         } else {
             // A following `-`/`+` may belong to the next memory term.
             self.position = saved;
@@ -897,9 +857,7 @@ impl Parser<'_> {
     }
 
     fn peek_kind(&self, offset: usize) -> Option<&TokenKind> {
-        self.tokens
-            .get(self.position + offset)
-            .map(|token| &token.kind)
+        self.tokens.get(self.position + offset).map(|token| &token.kind)
     }
 
     fn advance(&mut self) {
@@ -1060,10 +1018,7 @@ mod tests {
         assert_eq!(unknown.diagnostics[0].code, codes::UNKNOWN_INSTRUCTION);
 
         let unsupported = parse(&tokenize("XCHG AX, BX").tokens);
-        assert_eq!(
-            unsupported.diagnostics[0].code,
-            codes::UNSUPPORTED_INSTRUCTION
-        );
+        assert_eq!(unsupported.diagnostics[0].code, codes::UNSUPPORTED_INSTRUCTION);
     }
 
     #[test]

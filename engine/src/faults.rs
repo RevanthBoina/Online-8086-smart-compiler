@@ -20,11 +20,7 @@ pub struct FaultLocation {
 
 impl FaultLocation {
     pub const fn new(line: u32, column: u32, length: u32) -> Self {
-        Self {
-            line,
-            column,
-            length,
-        }
+        Self { line, column, length }
     }
 
     pub const fn from_span(span: Span) -> Self {
@@ -36,34 +32,17 @@ impl FaultLocation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeFault {
     /// `IP` does not point at the start of any assembled instruction.
-    InvalidInstructionPointer {
-        ip: u16,
-        location: Option<FaultLocation>,
-    },
+    InvalidInstructionPointer { ip: u16, location: Option<FaultLocation> },
     /// `IP` points into a data declaration rather than code.
-    InstructionPointerInData {
-        ip: u16,
-        location: Option<FaultLocation>,
-    },
+    InstructionPointerInData { ip: u16, location: Option<FaultLocation> },
     /// The assembler accepts this instruction, but the interpreter does not
     /// implement its runtime semantics yet.
-    UnsupportedInstruction {
-        mnemonic: Mnemonic,
-        address: u16,
-        location: Option<FaultLocation>,
-    },
+    UnsupportedInstruction { mnemonic: Mnemonic, address: u16, location: Option<FaultLocation> },
     /// A defensive check rejected an operand that the assembler should not
     /// have produced.
-    InvalidOperand {
-        address: u16,
-        message: String,
-        location: Option<FaultLocation>,
-    },
+    InvalidOperand { address: u16, message: String, location: Option<FaultLocation> },
     /// MOV and other register writes must not modify CS.
-    InvalidRegisterWrite {
-        register: Register,
-        location: Option<FaultLocation>,
-    },
+    InvalidRegisterWrite { register: Register, location: Option<FaultLocation> },
     /// A runtime execution fault with an instruction location.
     ExecutionError {
         address: u16,
@@ -79,11 +58,7 @@ pub enum RuntimeFault {
 
 impl RuntimeFault {
     pub(crate) fn invalid_operand(address: u16, message: impl Into<String>) -> Self {
-        Self::InvalidOperand {
-            address,
-            message: message.into(),
-            location: None,
-        }
+        Self::InvalidOperand { address, message: message.into(), location: None }
     }
 
     pub(crate) fn execution_error(
@@ -91,12 +66,7 @@ impl RuntimeFault {
         kind: &'static str,
         message: impl Into<String>,
     ) -> Self {
-        Self::ExecutionError {
-            address,
-            kind,
-            message: message.into(),
-            location: None,
-        }
+        Self::ExecutionError { address, kind, message: message.into(), location: None }
     }
 
     /// Stable machine-readable fault name used by the JSON boundary.
@@ -184,27 +154,20 @@ impl fmt::Display for RuntimeFault {
             Self::InstructionPointerInData { ip, .. } => {
                 write!(formatter, "instruction pointer {ip:#06X} points into data")
             }
-            Self::UnsupportedInstruction {
-                mnemonic, address, ..
-            } => write!(
+            Self::UnsupportedInstruction { mnemonic, address, .. } => write!(
                 formatter,
                 "{} at offset {address:#06X} is not executed by this interpreter yet",
                 mnemonic.as_str()
             ),
-            Self::InvalidOperand {
-                address, message, ..
-            } => write!(
-                formatter,
-                "invalid operand at offset {address:#06X}: {message}"
-            ),
-            Self::InvalidRegisterWrite { register, .. } => write!(
-                formatter,
-                "{} cannot be written by this instruction",
-                register.name()
-            ),
-            Self::ExecutionError {
-                address, message, ..
-            } => write!(formatter, "{message} at offset {address:#06X}"),
+            Self::InvalidOperand { address, message, .. } => {
+                write!(formatter, "invalid operand at offset {address:#06X}: {message}")
+            }
+            Self::InvalidRegisterWrite { register, .. } => {
+                write!(formatter, "{} cannot be written by this instruction", register.name())
+            }
+            Self::ExecutionError { address, message, .. } => {
+                write!(formatter, "{message} at offset {address:#06X}")
+            }
             Self::ExecutionFinished => formatter.write_str("the execution session has finished"),
             Self::StepLimitExceeded => formatter.write_str("the execution step limit was reached"),
         }

@@ -297,24 +297,16 @@ fn is_identifier_continue(byte: u8) -> bool {
 /// A hex literal with an `h` suffix must begin with a decimal digit. That keeps
 /// names such as `Ah` (the high-byte register) unambiguous.
 pub fn parse_number_literal(literal: &str) -> Result<i64, &'static str> {
-    let (radix, digits) = if let Some(rest) = literal
-        .strip_prefix("0x")
-        .or_else(|| literal.strip_prefix("0X"))
-    {
-        (16, rest)
-    } else if let Some(rest) = literal
-        .strip_suffix('h')
-        .or_else(|| literal.strip_suffix('H'))
-    {
-        (16, rest)
-    } else if let Some(rest) = literal
-        .strip_suffix('b')
-        .or_else(|| literal.strip_suffix('B'))
-    {
-        (2, rest)
-    } else {
-        (10, literal)
-    };
+    let (radix, digits) =
+        if let Some(rest) = literal.strip_prefix("0x").or_else(|| literal.strip_prefix("0X")) {
+            (16, rest)
+        } else if let Some(rest) = literal.strip_suffix('h').or_else(|| literal.strip_suffix('H')) {
+            (16, rest)
+        } else if let Some(rest) = literal.strip_suffix('b').or_else(|| literal.strip_suffix('B')) {
+            (2, rest)
+        } else {
+            (10, literal)
+        };
 
     if digits.is_empty() {
         return Err("missing digits");
@@ -338,11 +330,7 @@ mod tests {
     use super::*;
 
     fn kinds(source: &str) -> Vec<TokenKind> {
-        tokenize(source)
-            .tokens
-            .into_iter()
-            .map(|token| token.kind)
-            .collect()
+        tokenize(source).tokens.into_iter().map(|token| token.kind).collect()
     }
 
     #[test]
@@ -368,20 +356,14 @@ mod tests {
         assert_eq!(parse_number_literal("0FFFFh"), Ok(65535));
         assert_eq!(parse_number_literal("0x"), Err("missing digits"));
         assert_eq!(parse_number_literal("102b"), Err("invalid binary literal"));
-        assert_eq!(
-            parse_number_literal("12g4h"),
-            Err("invalid hexadecimal literal")
-        );
+        assert_eq!(parse_number_literal("12g4h"), Err("invalid hexadecimal literal"));
     }
 
     #[test]
     fn ignores_comments_and_tracks_newlines() {
         let result = tokenize("MOV AL, 1 ; a comment\n\nHLT");
         assert!(result.diagnostics.is_empty());
-        assert!(result
-            .tokens
-            .iter()
-            .any(|token| matches!(token.kind, TokenKind::Newline)));
+        assert!(result.tokens.iter().any(|token| matches!(token.kind, TokenKind::Newline)));
     }
 
     #[test]
@@ -399,10 +381,7 @@ mod tests {
     #[test]
     fn decodes_strings_and_reports_unterminated_strings() {
         let valid = tokenize("DB \"hi\\n\"");
-        assert_eq!(
-            valid.tokens[1].kind,
-            TokenKind::Str(vec![b'h', b'i', b'\n'])
-        );
+        assert_eq!(valid.tokens[1].kind, TokenKind::Str(vec![b'h', b'i', b'\n']));
         assert!(valid.diagnostics.is_empty());
 
         let invalid = tokenize("DB \"oops\n");

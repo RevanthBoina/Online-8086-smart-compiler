@@ -155,18 +155,13 @@ fn rewind_output_termination_and_faults() {
 #[test]
 fn apply_source_preserves_checkpoint_and_rejects_incompatible_changes() {
     let initial = assemble("MOV AX, 8\nMOV CX, 2\nDIV BL\nHLT\nvalue: DB 7");
-    let data_address = initial
-        .symbols
-        .iter()
-        .find(|symbol| symbol.name == "value")
-        .unwrap()
-        .address;
+    let data_address =
+        initial.symbols.iter().find(|symbol| symbol.name == "value").unwrap().address;
     let mut s = ExecutionSession::with_symbols(initial.program.unwrap(), initial.symbols);
     assert_eq!(s.run(10), ExecutionStatus::Faulted);
     let ip = s.ip();
     let changed = assemble("MOV AX, 8\nMOV CX, 2\nDIV CL\nHLT\nvalue: DB 7");
-    s.apply_program(changed.program.unwrap(), changed.symbols)
-        .unwrap();
+    s.apply_program(changed.program.unwrap(), changed.symbols).unwrap();
     assert_eq!(s.ip(), ip);
     assert_eq!(s.registers().ax, 8);
     assert_eq!(s.memory().read_byte(0, data_address), 7); // data location follows code
@@ -177,9 +172,7 @@ fn apply_source_preserves_checkpoint_and_rejects_incompatible_changes() {
     assert!(s.step_back());
     let incompatible = assemble("MOV AX, 8\nMOV CX, 2\nDIV CL\nHLT\nvalue: DB 8");
     let before = (s.ip(), s.registers().ax, s.step_count());
-    assert!(s
-        .apply_program(incompatible.program.unwrap(), incompatible.symbols)
-        .is_err());
+    assert!(s.apply_program(incompatible.program.unwrap(), incompatible.symbols).is_err());
     assert_eq!((s.ip(), s.registers().ax, s.step_count()), before);
 }
 
@@ -204,8 +197,7 @@ fn rewind_then_edit_future_instruction_preserves_live_memory() {
     assert!(s.step_back());
     assert_eq!(s.memory().read_word(0, 0x20), 1);
     let edited = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 2\nHLT");
-    s.apply_program(edited.program.unwrap(), edited.symbols)
-        .unwrap();
+    s.apply_program(edited.program.unwrap(), edited.symbols).unwrap();
     assert_eq!(s.step_count(), 2);
     assert_eq!(s.memory().read_word(0, 0x20), 1);
     assert_eq!(s.run(10), ExecutionStatus::Halted);
@@ -217,15 +209,9 @@ fn rewind_then_edit_future_instruction_preserves_live_memory() {
 #[test]
 fn rewind_from_hard_limit_is_resumable() {
     let mut s = session("again: JMP again");
-    assert_eq!(
-        s.run(assembly_engine::HARD_STEP_LIMIT),
-        ExecutionStatus::StepLimitReached
-    );
+    assert_eq!(s.run(assembly_engine::HARD_STEP_LIMIT), ExecutionStatus::StepLimitReached);
     assert!(s.step_back());
     assert_eq!(s.status(), ExecutionStatus::Paused);
-    assert_eq!(
-        s.step_count(),
-        u64::from(assembly_engine::HARD_STEP_LIMIT) - 1
-    );
+    assert_eq!(s.step_count(), u64::from(assembly_engine::HARD_STEP_LIMIT) - 1);
     assert!(s.step().is_ok());
 }

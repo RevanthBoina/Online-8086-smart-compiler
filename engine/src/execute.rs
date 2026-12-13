@@ -170,11 +170,7 @@ impl Cpu {
                 if !byte {
                     self.registers.dx = (product >> 16) as u16;
                 }
-                self.flags.carry = if byte {
-                    product > 0xff
-                } else {
-                    product > 0xffff
-                };
+                self.flags.carry = if byte { product > 0xff } else { product > 0xffff };
                 self.flags.overflow = self.flags.carry;
             }
             Mnemonic::Imul => {
@@ -207,12 +203,9 @@ impl Cpu {
                         0,
                         65535,
                     ),
-                    (Mnemonic::Idiv, true) => (
-                        i64::from(self.registers.ax as i16),
-                        i64::from(v as u8 as i8),
-                        -128,
-                        127,
-                    ),
+                    (Mnemonic::Idiv, true) => {
+                        (i64::from(self.registers.ax as i16), i64::from(v as u8 as i8), -128, 127)
+                    }
                     _ => (
                         i64::from(
                             ((u32::from(self.registers.dx) << 16) | u32::from(self.registers.ax))
@@ -300,8 +293,7 @@ impl Cpu {
     }
     fn push_word(&mut self, value: u16) {
         self.registers.sp = self.registers.sp.wrapping_sub(2);
-        self.memory
-            .write_word(self.registers.ss, self.registers.sp, value);
+        self.memory.write_word(self.registers.ss, self.registers.sp, value);
     }
 
     fn execute_interrupt(&mut self, ins: &AssembledInstruction) -> Result<(), RuntimeFault> {
@@ -314,9 +306,7 @@ impl Cpu {
             ));
         }
         match self.registers.read(Register::Ah) {
-            0x02 => self
-                .output
-                .push(self.registers.read(Register::Dl) as u8 as char),
+            0x02 => self.output.push(self.registers.read(Register::Dl) as u8 as char),
             0x09 => {
                 let mut bytes = Vec::new();
                 let mut offset = self.registers.dx;
@@ -628,10 +618,9 @@ impl Cpu {
                 }
                 Ok(())
             }
-            ResolvedOperand::Immediate { .. } => Err(RuntimeFault::invalid_operand(
-                address,
-                "an immediate cannot be a destination",
-            )),
+            ResolvedOperand::Immediate { .. } => {
+                Err(RuntimeFault::invalid_operand(address, "an immediate cannot be a destination"))
+            }
         }
     }
 
@@ -640,18 +629,9 @@ impl Cpu {
         operand: &ResolvedOperand,
         address: u16,
     ) -> Result<(u16, u16), RuntimeFault> {
-        let ResolvedOperand::Memory {
-            base,
-            index,
-            displacement,
-            default_segment,
-            ..
-        } = operand
+        let ResolvedOperand::Memory { base, index, displacement, default_segment, .. } = operand
         else {
-            return Err(RuntimeFault::invalid_operand(
-                address,
-                "expected a memory operand",
-            ));
+            return Err(RuntimeFault::invalid_operand(address, "expected a memory operand"));
         };
 
         let mut offset = i64::from(*displacement);
@@ -679,9 +659,6 @@ impl Cpu {
                 "default segment is not a segment register",
             ));
         }
-        Ok((
-            self.registers.read(*default_segment),
-            offset.rem_euclid(65_536) as u16,
-        ))
+        Ok((self.registers.read(*default_segment), offset.rem_euclid(65_536) as u16))
     }
 }

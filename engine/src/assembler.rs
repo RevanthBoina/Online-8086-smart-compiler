@@ -78,11 +78,7 @@ pub fn assemble(source: &str) -> AssemblyResult {
 
     sort_diagnostics(&mut diagnostics);
     let success = !diagnostics.iter().any(Diagnostic::is_error);
-    AssemblyResult {
-        program: if success { Some(program) } else { None },
-        symbols,
-        diagnostics,
-    }
+    AssemblyResult { program: if success { Some(program) } else { None }, symbols, diagnostics }
 }
 
 fn sort_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
@@ -155,10 +151,7 @@ impl Layout {
 
     fn label(&mut self, name: &str, span: Span, diagnostics: &mut Vec<Diagnostic>) {
         let address = self.current_address();
-        match self
-            .symbols
-            .define(name, address, SymbolKind::Label, 0, span)
-        {
+        match self.symbols.define(name, address, SymbolKind::Label, 0, span) {
             Ok(()) => {
                 self.pending_labels.push(name.to_string());
                 self.source_map.push(SourceMapEntry {
@@ -194,11 +187,7 @@ impl Layout {
         };
 
         self.reserve(size, instruction.span, diagnostics);
-        self.instructions.push(InstructionLayout {
-            address,
-            size,
-            form,
-        });
+        self.instructions.push(InstructionLayout { address, size, form });
         self.source_map.push(SourceMapEntry {
             address,
             size,
@@ -222,16 +211,11 @@ impl Layout {
         };
 
         for label in &self.pending_labels {
-            self.symbols
-                .set_kind_and_size(label, SymbolKind::Data, size);
+            self.symbols.set_kind_and_size(label, SymbolKind::Data, size);
         }
 
         self.reserve(size, declaration.span, diagnostics);
-        self.data.push(DataLayout {
-            address,
-            size,
-            valid,
-        });
+        self.data.push(DataLayout { address, size, valid });
         self.source_map.push(SourceMapEntry {
             address,
             size,
@@ -297,10 +281,7 @@ fn validate_instruction(instruction: &Instruction) -> Check {
     match mnemonic {
         Mnemonic::Nop | Mnemonic::Hlt => {
             expect_count(instruction, 0)?;
-            Ok(ValidatedForm {
-                widths: vec![],
-                size: 1,
-            })
+            Ok(ValidatedForm { widths: vec![], size: 1 })
         }
         Mnemonic::Ret => validate_ret(instruction),
         Mnemonic::Int => validate_int(instruction),
@@ -321,24 +302,14 @@ fn validate_instruction(instruction: &Instruction) -> Check {
 
 fn validate_ret(instruction: &Instruction) -> Check {
     match instruction.operands.as_slice() {
-        [] => Ok(ValidatedForm {
-            widths: vec![],
-            size: 1,
-        }),
-        [Operand::Immediate(_)] => Ok(ValidatedForm {
-            widths: vec![Size::Word],
-            size: 3,
-        }),
+        [] => Ok(ValidatedForm { widths: vec![], size: 1 }),
+        [Operand::Immediate(_)] => Ok(ValidatedForm { widths: vec![Size::Word], size: 3 }),
         [operand] => Err(fail(
             codes::OPERAND_TYPE,
             "RET accepts no operand or a 16-bit immediate byte count",
             operand_span(operand, instruction.span),
         )),
-        _ => Err(fail(
-            codes::OPERAND_COUNT,
-            "RET accepts at most one operand",
-            instruction.span,
-        )),
+        _ => Err(fail(codes::OPERAND_COUNT, "RET accepts at most one operand", instruction.span)),
     }
 }
 
@@ -353,10 +324,7 @@ fn validate_int(instruction: &Instruction) -> Check {
                     expression.span,
                 ));
             }
-            Ok(ValidatedForm {
-                widths: vec![Size::Byte],
-                size: 2,
-            })
+            Ok(ValidatedForm { widths: vec![Size::Byte], size: 2 })
         }
         _ => Err(fail(
             codes::OPERAND_TYPE,
@@ -387,16 +355,9 @@ fn validate_jump(instruction: &Instruction) -> Check {
     match operand {
         Operand::Immediate(expression) => {
             if !is_valid_target(expression) {
-                return Err(fail(
-                    codes::IMMEDIATE_RANGE,
-                    JUMP_TARGET_MESSAGE,
-                    expression.span,
-                ));
+                return Err(fail(codes::IMMEDIATE_RANGE, JUMP_TARGET_MESSAGE, expression.span));
             }
-            Ok(ValidatedForm {
-                widths: vec![Size::Word],
-                size: 3,
-            })
+            Ok(ValidatedForm { widths: vec![Size::Word], size: 3 })
         }
         Operand::Register(register) => {
             if !register.is_general_16() {
@@ -406,10 +367,7 @@ fn validate_jump(instruction: &Instruction) -> Check {
                     operand_span(operand, instruction.span),
                 ))
             } else {
-                Ok(ValidatedForm {
-                    widths: vec![Size::Word],
-                    size: 2,
-                })
+                Ok(ValidatedForm { widths: vec![Size::Word], size: 2 })
             }
         }
         Operand::Memory(memory) => match memory.size {
@@ -431,23 +389,13 @@ fn validate_conditional_jump(instruction: &Instruction) -> Check {
     match &instruction.operands[0] {
         Operand::Immediate(expression) => {
             if !is_valid_target(expression) {
-                return Err(fail(
-                    codes::IMMEDIATE_RANGE,
-                    JUMP_TARGET_MESSAGE,
-                    expression.span,
-                ));
+                return Err(fail(codes::IMMEDIATE_RANGE, JUMP_TARGET_MESSAGE, expression.span));
             }
-            Ok(ValidatedForm {
-                widths: vec![Size::Word],
-                size: 2,
-            })
+            Ok(ValidatedForm { widths: vec![Size::Word], size: 2 })
         }
         _ => Err(fail(
             codes::OPERAND_TYPE,
-            format!(
-                "{} requires a label or 16-bit target address",
-                instruction.mnemonic.as_str()
-            ),
+            format!("{} requires a label or 16-bit target address", instruction.mnemonic.as_str()),
             operand_span(&instruction.operands[0], instruction.span),
         )),
     }
@@ -458,17 +406,11 @@ fn validate_push_pop(instruction: &Instruction) -> Check {
     let operand = &instruction.operands[0];
     match operand {
         Operand::Register(register) if register.is_general_16() || register.is_segment() => {
-            Ok(ValidatedForm {
-                widths: vec![Size::Word],
-                size: 1,
-            })
+            Ok(ValidatedForm { widths: vec![Size::Word], size: 1 })
         }
         Operand::Register(_) => Err(fail(
             codes::OPERAND_SIZE,
-            format!(
-                "{} requires a 16-bit or segment register",
-                instruction.mnemonic.as_str()
-            ),
+            format!("{} requires a 16-bit or segment register", instruction.mnemonic.as_str()),
             operand_span(operand, instruction.span),
         )),
         Operand::Memory(memory) => match memory.size {
@@ -478,10 +420,7 @@ fn validate_push_pop(instruction: &Instruction) -> Check {
             }),
             Some(Size::Byte) => Err(fail(
                 codes::OPERAND_SIZE,
-                format!(
-                    "{} requires a word memory operand",
-                    instruction.mnemonic.as_str()
-                ),
+                format!("{} requires a word memory operand", instruction.mnemonic.as_str()),
                 memory.span,
             )),
         },
@@ -567,9 +506,9 @@ fn resolve_width(instruction: &Instruction, memory_message: &str) -> Result<Size
             Ok(source.size())
         }
         (Operand::Register(destination), Operand::Immediate(_)) => Ok(destination.size()),
-        (Operand::Memory(memory), Operand::Immediate(_)) => memory
-            .size
-            .ok_or_else(|| fail(codes::AMBIGUOUS_SIZE, memory_message, memory.span)),
+        (Operand::Memory(memory), Operand::Immediate(_)) => {
+            memory.size.ok_or_else(|| fail(codes::AMBIGUOUS_SIZE, memory_message, memory.span))
+        }
         // Rejected (MOV) or impossible after the checks above (ALU).
         (Operand::Immediate(_), _) | (Operand::Memory(_), Operand::Memory(_)) => {
             unreachable!("operand shapes are validated before the width is resolved")
@@ -719,10 +658,8 @@ fn validate_binary(instruction: &Instruction) -> Check {
     // (83 /r ib) for word arithmetic is a separate encoding that this
     // assembler deliberately does not model, so SUB AX, 1 reserves a full
     // word. Byte destinations still use a byte immediate.
-    let width = resolve_width(
-        instruction,
-        "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
-    )?;
+    let width =
+        resolve_width(instruction, "memory operand size is ambiguous; use BYTE PTR or WORD PTR")?;
     Ok(make_form(instruction, vec![width, width]))
 }
 
@@ -760,10 +697,7 @@ fn validate_unary_rm(instruction: &Instruction) -> Check {
         Operand::Register(_) => {
             return Err(fail(
                 codes::OPERAND_TYPE,
-                format!(
-                    "{} does not accept a segment register",
-                    instruction.mnemonic.as_str()
-                ),
+                format!("{} does not accept a segment register", instruction.mnemonic.as_str()),
                 operand_span(operand, instruction.span),
             ))
         }
@@ -771,10 +705,7 @@ fn validate_unary_rm(instruction: &Instruction) -> Check {
         Operand::Immediate(_) => {
             return Err(fail(
                 codes::OPERAND_TYPE,
-                format!(
-                    "{} requires a register or memory operand",
-                    instruction.mnemonic.as_str()
-                ),
+                format!("{} requires a register or memory operand", instruction.mnemonic.as_str()),
                 operand_span(operand, instruction.span),
             ))
         }
@@ -954,10 +885,7 @@ fn validate_data(declaration: &DataDeclaration) -> Result<u32, Vec<Diagnostic>> 
     if declaration.values.is_empty() {
         errors.push(fail(
             codes::EMPTY_DECLARATION,
-            format!(
-                "{} requires at least one value",
-                declaration.directive.as_str()
-            ),
+            format!("{} requires at least one value", declaration.directive.as_str()),
             declaration.span,
         ));
     }
@@ -1023,9 +951,7 @@ struct Resolver<'a> {
 
 impl<'a> Resolver<'a> {
     fn new(layout: &'a Layout) -> Self {
-        Self {
-            symbols: &layout.symbols,
-        }
+        Self { symbols: &layout.symbols }
     }
 
     fn run(
@@ -1084,9 +1010,7 @@ impl<'a> Resolver<'a> {
             match operand {
                 Operand::Register(register) => operands.push(ResolvedOperand::Register(*register)),
                 Operand::Immediate(expression) => {
-                    let value = self
-                        .resolve_expr(expression, diagnostics)
-                        .unwrap_or_default();
+                    let value = self.resolve_expr(expression, diagnostics).unwrap_or_default();
                     if !fits_immediate(value, width) {
                         diagnostics.push(fail(
                             codes::IMMEDIATE_RANGE,
@@ -1113,9 +1037,8 @@ impl<'a> Resolver<'a> {
                     });
                 }
                 Operand::Memory(memory) => {
-                    let value = self
-                        .resolve_expr(&memory.displacement, diagnostics)
-                        .unwrap_or_default();
+                    let value =
+                        self.resolve_expr(&memory.displacement, diagnostics).unwrap_or_default();
                     let direct = memory.is_direct();
                     let direct_address = if direct {
                         if (0..=65535).contains(&value) {
@@ -1351,20 +1274,12 @@ mod tests {
 
     fn assemble_ok(source: &str) -> AssembledProgram {
         let result = assemble(source);
-        assert!(
-            result.succeeded(),
-            "expected success, diagnostics: {:#?}",
-            result.diagnostics
-        );
+        assert!(result.succeeded(), "expected success, diagnostics: {:#?}", result.diagnostics);
         result.program.unwrap()
     }
 
     fn codes_for(source: &str) -> Vec<&'static str> {
-        assemble(source)
-            .diagnostics
-            .into_iter()
-            .map(|diagnostic| diagnostic.code)
-            .collect()
+        assemble(source).diagnostics.into_iter().map(|diagnostic| diagnostic.code).collect()
     }
 
     #[test]
@@ -1395,10 +1310,7 @@ mod tests {
 
     #[test]
     fn rejects_undefined_symbols() {
-        assert_eq!(
-            codes_for("MOV AX, OFFSET missing"),
-            vec![codes::UNDEFINED_SYMBOL]
-        );
+        assert_eq!(codes_for("MOV AX, OFFSET missing"), vec![codes::UNDEFINED_SYMBOL]);
     }
 
     #[test]
@@ -1419,9 +1331,6 @@ mod tests {
     fn rejects_forward_conditional_jump_out_of_range() {
         let source = format!("JE far\n{}far:\nHLT", "NOP\n".repeat(130));
         let result = assemble(&source);
-        assert!(result
-            .diagnostics
-            .iter()
-            .any(|d| d.code == codes::JUMP_RANGE));
+        assert!(result.diagnostics.iter().any(|d| d.code == codes::JUMP_RANGE));
     }
 }

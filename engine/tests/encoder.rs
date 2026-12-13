@@ -98,10 +98,7 @@ fn source_values_come_from_the_assembler() {
         .source_values
         .iter()
         .any(|v| v.value == -1 && v.size.bits() == 8 && v.span.line == 1));
-    assert!(image
-        .source_values
-        .iter()
-        .any(|v| v.value == 0 && v.address && v.span.line == 2));
+    assert!(image.source_values.iter().any(|v| v.value == 0 && v.address && v.span.line == 2));
     assert!(image
         .source_values
         .iter()

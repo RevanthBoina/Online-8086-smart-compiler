@@ -6,8 +6,8 @@
 
 mod support;
 
-use assembly_engine::memory::Memory;
 use assembly_engine::execution::ExecutionSession;
+use assembly_engine::memory::Memory;
 use assembly_engine::{assemble, encode};
 use support::{program, CANONICAL_BYTES, CANONICAL_SOURCE};
 
@@ -69,9 +69,7 @@ fn code_bytes_are_patched_without_touching_live_data() {
     let mut session = ExecutionsForTest::start(first);
 
     let edited = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 2\nHLT");
-    session
-        .apply_program(edited.program.unwrap(), edited.symbols)
-        .unwrap();
+    session.apply_program(edited.program.unwrap(), edited.symbols).unwrap();
 
     assert_eq!(session.memory().read_word(0, 0x20), 1);
     // MOV AX,1 (3) + MOV [20h],AX (4) makes `ADD AX, 2` start at 7; its bytes

@@ -30,9 +30,7 @@ impl Reader<'_> {
             .bytes
             .get(self.position)
             .copied()
-            .ok_or(DecodeError::Truncated {
-                offset: self.position,
-            })?;
+            .ok_or(DecodeError::Truncated { offset: self.position })?;
         self.position += 1;
         Ok(value)
     }
@@ -46,11 +44,7 @@ impl Reader<'_> {
             Size::Byte => i64::from(self.byte()?),
             Size::Word => i64::from(self.word()?),
         };
-        Ok(O::Immediate {
-            value,
-            size,
-            offset_of: false,
-        })
+        Ok(O::Immediate { value, size, offset_of: false })
     }
     fn modrm(&mut self, size: Size) -> Result<(u8, O, u8), DecodeError> {
         let byte = self.byte()?;
@@ -90,21 +84,14 @@ impl Reader<'_> {
             base,
             index,
             displacement,
-            direct_address: if direct {
-                Some(displacement as u16)
-            } else {
-                None
-            },
+            direct_address: if direct { Some(displacement as u16) } else { None },
             displacement_bytes,
             default_segment: if base == Some(R::Bp) { R::Ss } else { R::Ds },
         };
         Ok((field, operand, byte))
     }
     fn invalid(&self, modrm: u8) -> DecodeError {
-        DecodeError::InvalidEncoding {
-            opcode: self.opcode,
-            modrm,
-        }
+        DecodeError::InvalidEncoding { opcode: self.opcode, modrm }
     }
 }
 
@@ -120,11 +107,7 @@ fn segment(number: u8) -> Option<R> {
     [R::Es, R::Cs, R::Ss, R::Ds].get(number as usize).copied()
 }
 fn operand(value: i64, size: Size) -> O {
-    O::Immediate {
-        value,
-        size,
-        offset_of: false,
-    }
+    O::Immediate { value, size, offset_of: false }
 }
 fn size(word: bool) -> Size {
     if word {
@@ -134,26 +117,13 @@ fn size(word: bool) -> Size {
     }
 }
 fn arithmetic(group: u8) -> M {
-    [
-        M::Add,
-        M::Or,
-        M::Adc,
-        M::Sbb,
-        M::And,
-        M::Sub,
-        M::Xor,
-        M::Cmp,
-    ][group as usize]
+    [M::Add, M::Or, M::Adc, M::Sbb, M::And, M::Sub, M::Xor, M::Cmp][group as usize]
 }
 
 /// Decode one instruction at `address`. A short byte slice produces a
 /// structured `Truncated` error rather than reading past the supplied bytes.
 pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeError> {
-    let mut r = Reader {
-        bytes,
-        position: 0,
-        opcode: 0,
-    };
+    let mut r = Reader { bytes, position: 0, opcode: 0 };
     let op = r.byte()?;
     r.opcode = op;
     let (mnemonic, operands) = match op {
@@ -164,9 +134,7 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
         0xcd => (M::Int, vec![r.immediate(Size::Byte)?]),
         0xe8 | 0xe9 => {
             let rel = r.word()? as i16;
-            let target = address
-                .wrapping_add(r.position as u16)
-                .wrapping_add(rel as u16);
+            let target = address.wrapping_add(r.position as u16).wrapping_add(rel as u16);
             (
                 if op == 0xe8 { M::Call } else { M::Jmp },
                 vec![operand(i64::from(target), Size::Word)],
@@ -196,9 +164,7 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
                 _ => M::Jcxz,
             };
             let rel = r.byte()? as i8;
-            let target = address
-                .wrapping_add(r.position as u16)
-                .wrapping_add(rel as u16);
+            let target = address.wrapping_add(r.position as u16).wrapping_add(rel as u16);
             (mnemonic, vec![operand(i64::from(target), Size::Word)])
         }
         0x06 | 0x0e | 0x16 | 0x1e | 0x07 | 0x0f | 0x17 | 0x1f => (
@@ -211,23 +177,13 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
         0x48..=0x4f => (M::Dec, vec![O::Register(register(op & 7, Size::Word))]),
         0xb0..=0xbf => {
             let width = size(op & 8 != 0);
-            (
-                M::Mov,
-                vec![O::Register(register(op & 7, width)), r.immediate(width)?],
-            )
+            (M::Mov, vec![O::Register(register(op & 7, width)), r.immediate(width)?])
         }
         0x88..=0x8b => {
             let width = size(op & 1 != 0);
             let (field, rm, _) = r.modrm(width)?;
             let reg = O::Register(register(field, width));
-            (
-                M::Mov,
-                if op & 2 == 0 {
-                    vec![rm, reg]
-                } else {
-                    vec![reg, rm]
-                },
-            )
+            (M::Mov, if op & 2 == 0 { vec![rm, reg] } else { vec![reg, rm] })
         }
         0x8c | 0x8e => {
             let (field, rm, raw) = r.modrm(Size::Word)?;
@@ -235,14 +191,7 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
             if op == 0x8e && field == 1 {
                 return Err(r.invalid(raw));
             }
-            (
-                M::Mov,
-                if op == 0x8c {
-                    vec![rm, reg]
-                } else {
-                    vec![reg, rm]
-                },
-            )
+            (M::Mov, if op == 0x8c { vec![rm, reg] } else { vec![reg, rm] })
         }
         0xc6 | 0xc7 => {
             let width = size(op & 1 != 0);
@@ -263,14 +212,7 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
             let width = size(op & 1 != 0);
             let (field, rm, _) = r.modrm(width)?;
             let reg = O::Register(register(field, width));
-            (
-                arithmetic(op >> 3),
-                if op & 2 == 0 {
-                    vec![rm, reg]
-                } else {
-                    vec![reg, rm]
-                },
-            )
+            (arithmetic(op >> 3), if op & 2 == 0 { vec![rm, reg] } else { vec![reg, rm] })
         }
         0x80 | 0x81 => {
             let width = size(op & 1 != 0);
@@ -322,18 +264,10 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
                 7 => M::Sar,
                 _ => return Err(r.invalid(raw)),
             };
-            let count = if op & 2 != 0 {
-                O::Register(R::Cl)
-            } else {
-                operand(1, Size::Byte)
-            };
+            let count = if op & 2 != 0 { O::Register(R::Cl) } else { operand(1, Size::Byte) };
             (m, vec![rm, count])
         }
         _ => return Err(DecodeError::InvalidOpcode { opcode: op }),
     };
-    Ok(DecodedInstruction {
-        mnemonic,
-        operands,
-        length: r.position,
-    })
+    Ok(DecodedInstruction { mnemonic, operands, length: r.position })
 }

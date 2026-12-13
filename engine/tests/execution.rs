@@ -151,11 +151,8 @@ fn not_preserves_all_flags() {
 
 #[test]
 fn logical_operations_clear_carry_overflow_and_auxiliary() {
-    for (operation, expect_zero) in [
-        ("AND AX, 0", true),
-        ("OR AX, 0", false),
-        ("XOR AX, AX", true),
-    ] {
+    for (operation, expect_zero) in [("AND AX, 0", true), ("OR AX, 0", false), ("XOR AX, AX", true)]
+    {
         let session = halted_session(&format!("MOV AX, 7FFFh\nADD AX, 1\n{operation}\nHLT"));
         let flags = session.flags();
         assert!(!flags.carry, "{operation}");
@@ -215,7 +212,8 @@ fn bp_relative_memory_defaults_to_ss() {
 
 #[test]
 fn base_plus_index_addresses_work() {
-    let session = halted_session("MOV BX, 10h\nMOV SI, 2\nMOV BYTE PTR [BX+SI], 7\nMOV AL, [BX+SI]\nHLT");
+    let session =
+        halted_session("MOV BX, 10h\nMOV SI, 2\nMOV BYTE PTR [BX+SI], 7\nMOV AL, [BX+SI]\nHLT");
     assert_eq!(session.registers().ax, 7);
     assert_eq!(session.memory().read_byte(0, 0x12), 7);
 }
@@ -245,11 +243,7 @@ fn conditional_jump_conditions_are_exact() {
     fn takes(prefix: &str, jump: &str, taken: bool) {
         let source = format!("{prefix}\n{jump} target\nMOV BX, 1\nHLT\ntarget:\nMOV BX, 2\nHLT");
         let session = halted_session(&source);
-        assert_eq!(
-            session.registers().bx,
-            if taken { 2 } else { 1 },
-            "{jump} after {prefix}"
-        );
+        assert_eq!(session.registers().bx, if taken { 2 } else { 1 }, "{jump} after {prefix}");
     }
 
     takes("MOV AX, 1\nCMP AX, 1", "JE", true);
@@ -372,19 +366,13 @@ fn unsupported_interrupt_faults_explicitly() {
 fn jumps_into_data_or_invalid_offsets_fault() {
     let mut data = start("JMP data\nMOV AX, 1\ndata: DB 0");
     assert_eq!(data.run(10), ExecutionStatus::Faulted);
-    assert!(matches!(
-        data.fault(),
-        Some(RuntimeFault::InstructionPointerInData { .. })
-    ));
+    assert!(matches!(data.fault(), Some(RuntimeFault::InstructionPointerInData { .. })));
 
     let mut invalid = start("JMP 100h");
     assert_eq!(invalid.run(10), ExecutionStatus::Faulted);
     assert_eq!(
         invalid.fault(),
-        Some(&RuntimeFault::InvalidInstructionPointer {
-            ip: 0x0100,
-            location: None,
-        })
+        Some(&RuntimeFault::InvalidInstructionPointer { ip: 0x0100, location: None })
     );
 }
 
@@ -455,10 +443,7 @@ fn history_is_bounded_and_counts_dropped_records() {
     assert_eq!(session.dropped_history(), 6);
     // The retained window is the most recent instructions.
     let history = session.history();
-    let addresses: Vec<u16> = history
-        .iter()
-        .map(|record| record.address)
-        .collect();
+    let addresses: Vec<u16> = history.iter().map(|record| record.address).collect();
     assert_eq!(addresses, vec![0, 0, 0, 0]);
 }
 
@@ -471,11 +456,7 @@ fn step_records_expose_register_and_flag_deltas() {
     assert_eq!(record.register_changes()[0].register, "AX");
     assert_eq!(record.register_changes()[0].before, 0xFFFF);
     assert_eq!(record.register_changes()[0].after, 0);
-    let flags: Vec<&str> = record
-        .flag_changes()
-        .iter()
-        .map(|change| change.flag)
-        .collect();
+    let flags: Vec<&str> = record.flag_changes().iter().map(|change| change.flag).collect();
     assert!(flags.contains(&"CF"));
     assert!(flags.contains(&"ZF"));
 }
@@ -487,10 +468,7 @@ fn runtime_faults_carry_source_locations() {
     assert_eq!(fault.location(), Some(FaultLocation::new(2, 1, 6)));
     let mut again = start("MOV AX, 1\nDIV BL");
     again.run(10);
-    assert_eq!(
-        again.fault().and_then(|fault| fault.location()),
-        Some(FaultLocation::new(2, 1, 6))
-    );
+    assert_eq!(again.fault().and_then(|fault| fault.location()), Some(FaultLocation::new(2, 1, 6)));
 }
 
 #[test]
@@ -517,10 +495,7 @@ fn malformed_constructed_addressing_faults_without_panicking() {
         panic!("expected memory operand");
     }
     let mut session = ExecutionSession::new(program);
-    assert!(matches!(
-        session.step(),
-        Err(RuntimeFault::InvalidOperand { .. })
-    ));
+    assert!(matches!(session.step(), Err(RuntimeFault::InvalidOperand { .. })));
     assert_eq!(session.status(), ExecutionStatus::Faulted);
 }
 

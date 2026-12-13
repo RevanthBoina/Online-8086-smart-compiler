@@ -9,10 +9,7 @@ use support::program;
 
 fn assert_has_code(source: &str, code: &'static str) {
     let result = assemble(source);
-    assert!(
-        !result.succeeded(),
-        "source unexpectedly assembled: {source}"
-    );
+    assert!(!result.succeeded(), "source unexpectedly assembled: {source}");
     assert!(
         result.diagnostics.iter().any(|d| d.code == code),
         "expected {code}, got {:#?}",
@@ -26,14 +23,8 @@ fn mov_register_to_register() {
     let instruction = &assembled.instructions[0];
     assert_eq!(instruction.mnemonic, Mnemonic::Mov);
     assert_eq!(instruction.size, 2);
-    assert_eq!(
-        instruction.operands[0],
-        ResolvedOperand::Register(Register::Ax)
-    );
-    assert_eq!(
-        instruction.operands[1],
-        ResolvedOperand::Register(Register::Bx)
-    );
+    assert_eq!(instruction.operands[0], ResolvedOperand::Register(Register::Ax));
+    assert_eq!(instruction.operands[1], ResolvedOperand::Register(Register::Bx));
 }
 
 #[test]
@@ -42,20 +33,12 @@ fn mov_immediate_to_register() {
     assert_eq!(assembled.instructions[0].size, 3);
     assert_eq!(
         assembled.instructions[0].operands[1],
-        ResolvedOperand::Immediate {
-            value: 0x1234,
-            size: Size::Word,
-            offset_of: false
-        }
+        ResolvedOperand::Immediate { value: 0x1234, size: Size::Word, offset_of: false }
     );
     assert_eq!(assembled.instructions[1].size, 2);
     assert_eq!(
         assembled.instructions[1].operands[1],
-        ResolvedOperand::Immediate {
-            value: -1,
-            size: Size::Byte,
-            offset_of: false
-        }
+        ResolvedOperand::Immediate { value: -1, size: Size::Byte, offset_of: false }
     );
 }
 
@@ -65,14 +48,8 @@ fn byte_and_word_memory_operands() {
         program("MOV BYTE PTR [BX+SI], 5\nMOV WORD PTR [BP], AX\nMOV AL, [DI]\nMOV [1234h], AX");
     let first = &assembled.instructions[0];
     assert_eq!(first.size, 3);
-    let ResolvedOperand::Memory {
-        size,
-        base,
-        index,
-        displacement,
-        direct_address,
-        ..
-    } = &first.operands[0]
+    let ResolvedOperand::Memory { size, base, index, displacement, direct_address, .. } =
+        &first.operands[0]
     else {
         panic!("expected memory");
     };
@@ -82,23 +59,13 @@ fn byte_and_word_memory_operands() {
     assert_eq!(*displacement, 0);
     assert_eq!(
         first.operands[1],
-        ResolvedOperand::Immediate {
-            value: 5,
-            size: Size::Byte,
-            offset_of: false
-        }
+        ResolvedOperand::Immediate { value: 5, size: Size::Byte, offset_of: false }
     );
     assert_eq!(*direct_address, None);
 
     let second = &assembled.instructions[1];
     assert_eq!(second.size, 3);
-    let ResolvedOperand::Memory {
-        size,
-        base,
-        displacement,
-        ..
-    } = &second.operands[0]
-    else {
+    let ResolvedOperand::Memory { size, base, displacement, .. } = &second.operands[0] else {
         panic!("expected memory");
     };
     assert_eq!(*size, Size::Word);
@@ -110,12 +77,7 @@ fn byte_and_word_memory_operands() {
     assert_eq!(third.operands[0].size(), Size::Byte);
 
     let fourth = &assembled.instructions[3];
-    let ResolvedOperand::Memory {
-        direct_address,
-        size,
-        ..
-    } = &fourth.operands[0]
-    else {
+    let ResolvedOperand::Memory { direct_address, size, .. } = &fourth.operands[0] else {
         panic!("expected memory");
     };
     assert_eq!(*direct_address, Some(0x1234));
@@ -137,18 +99,9 @@ fn db_and_dw_declarations() {
     assert_eq!(symbols[3].size, 2);
     assert_eq!(assembled.data.len(), 4);
     assert_eq!(assembled.data[0].values, vec![ResolvedDataValue::Byte(10)]);
-    assert_eq!(
-        assembled.data[1].values,
-        vec![ResolvedDataValue::Word(1000)]
-    );
-    assert_eq!(
-        assembled.data[2].values,
-        vec![ResolvedDataValue::Uninitialized(1)]
-    );
-    assert_eq!(
-        assembled.data[3].values,
-        vec![ResolvedDataValue::Word(0xFFFE)]
-    );
+    assert_eq!(assembled.data[1].values, vec![ResolvedDataValue::Word(1000)]);
+    assert_eq!(assembled.data[2].values, vec![ResolvedDataValue::Uninitialized(1)]);
+    assert_eq!(assembled.data[3].values, vec![ResolvedDataValue::Word(0xFFFE)]);
 }
 
 #[test]
@@ -166,10 +119,7 @@ fn multiple_data_values_and_strings() {
     );
     assert_eq!(assembled.data[1].size, 6);
     assert_eq!(assembled.data[1].values.len(), 3);
-    assert_eq!(
-        assembled.data[2].values,
-        vec![ResolvedDataValue::Uninitialized(1)]
-    );
+    assert_eq!(assembled.data[2].values, vec![ResolvedDataValue::Uninitialized(1)]);
 }
 
 #[test]
@@ -179,19 +129,11 @@ fn offset_expressions() {
     let assembled = result.program.unwrap();
     assert_eq!(
         assembled.instructions[0].operands[1],
-        ResolvedOperand::Immediate {
-            value: 0,
-            size: Size::Word,
-            offset_of: true
-        }
+        ResolvedOperand::Immediate { value: 0, size: Size::Word, offset_of: true }
     );
     assert_eq!(
         assembled.instructions[1].operands[1],
-        ResolvedOperand::Immediate {
-            value: 1,
-            size: Size::Word,
-            offset_of: true
-        }
+        ResolvedOperand::Immediate { value: 1, size: Size::Word, offset_of: true }
     );
 }
 
@@ -328,11 +270,7 @@ fn data_declarations_program_assigns_symbol_addresses() {
     let assembled = result.program.unwrap();
     assert_eq!(
         assembled.instructions[0].operands[1],
-        ResolvedOperand::Immediate {
-            value: 0,
-            size: Size::Word,
-            offset_of: true
-        }
+        ResolvedOperand::Immediate { value: 0, size: Size::Word, offset_of: true }
     );
 }
 
@@ -345,10 +283,7 @@ fn labels_and_loops_program_records_the_loop_target() {
     assert_eq!(assembled.instructions[3].address, 7);
     assert_eq!(assembled.instructions[4].address, 9);
     assert_eq!(assembled.instructions[4].size, 1);
-    let loop_target = assembled
-        .source_map
-        .iter()
-        .find(|entry| entry.span.line == 4);
+    let loop_target = assembled.source_map.iter().find(|entry| entry.span.line == 4);
     assert_eq!(loop_target.unwrap().address, 6);
 }
 
@@ -356,11 +291,7 @@ fn labels_and_loops_program_records_the_loop_target() {
 fn word_arithmetic_immediates_are_full_width() {
     let assembled = program("SUB AX, 1\nADD BX, -1\nCMP CX, 10\nADD AL, 1\nHLT");
     assert_eq!(
-        assembled
-            .instructions
-            .iter()
-            .map(|instruction| instruction.size)
-            .collect::<Vec<_>>(),
+        assembled.instructions.iter().map(|instruction| instruction.size).collect::<Vec<_>>(),
         vec![4, 4, 4, 3, 1]
     );
     for instruction in &assembled.instructions[..3] {
@@ -377,10 +308,7 @@ fn shifts_accept_only_one_or_cl() {
     assert_eq!(assembled.instructions[1].size, 2);
 
     assert_has_code("SHL AX, 2", codes::UNSUPPORTED_FORM);
-    assert_has_code(
-        "DB 0\none: DB 0\nSHL AX, OFFSET one",
-        codes::UNSUPPORTED_FORM,
-    );
+    assert_has_code("DB 0\none: DB 0\nSHL AX, OFFSET one", codes::UNSUPPORTED_FORM);
 }
 
 #[test]
@@ -428,18 +356,11 @@ fn conditional_jump_aliases_normalise_to_canonical_mnemonics() {
 fn jcxz_and_loop_variants_are_two_byte_short_jumps() {
     let assembled = program("JCXZ done\nLOOP done\nLOOPE done\nLOOPNE done\ndone: HLT");
     assert_eq!(
-        assembled
-            .instructions
-            .iter()
-            .map(|instruction| instruction.size)
-            .collect::<Vec<_>>(),
+        assembled.instructions.iter().map(|instruction| instruction.size).collect::<Vec<_>>(),
         vec![2, 2, 2, 2, 1]
     );
     let result = assemble(&format!("back:\n{}\nLOOPE back", "NOP\n".repeat(128)));
-    assert!(result
-        .diagnostics
-        .iter()
-        .any(|d| d.code == codes::JUMP_RANGE));
+    assert!(result.diagnostics.iter().any(|d| d.code == codes::JUMP_RANGE));
 }
 
 #[test]
@@ -576,11 +497,8 @@ fn supports_direct_symbol_memory_and_displacements() {
         assemble("A: DB 1\nMOV AX, [A]\nMOV [A], AX\nMOV AX, [BX-2]\nMOV BYTE PTR [BP+DI+4], 1");
     assert!(result.succeeded(), "{:#?}", result.diagnostics);
     let assembled = result.program.unwrap();
-    let ResolvedOperand::Memory {
-        direct_address,
-        displacement,
-        ..
-    } = &assembled.instructions[0].operands[1]
+    let ResolvedOperand::Memory { direct_address, displacement, .. } =
+        &assembled.instructions[0].operands[1]
     else {
         panic!("expected memory");
     };
@@ -600,11 +518,7 @@ fn accepts_labels_on_the_same_line_as_a_statement() {
 
 #[test]
 fn rejects_segment_override_prefixes_clearly() {
-    for source in [
-        "MOV AX, ES:[BX]",
-        "MOV AX, [ES:BX]",
-        "MOV WORD PTR ES:[BX], 1",
-    ] {
+    for source in ["MOV AX, ES:[BX]", "MOV AX, [ES:BX]", "MOV WORD PTR ES:[BX], 1"] {
         assert_has_code(source, codes::UNSUPPORTED_FORM);
     }
 }
@@ -614,10 +528,7 @@ fn short_jump_range_is_checked_in_both_directions() {
     let source = format!("back:\n{}\nJE back", "NOP\n".repeat(128));
     let result = assemble(&source);
     assert!(!result.succeeded());
-    assert!(result
-        .diagnostics
-        .iter()
-        .any(|d| d.code == codes::JUMP_RANGE));
+    assert!(result.diagnostics.iter().any(|d| d.code == codes::JUMP_RANGE));
 }
 
 #[test]
@@ -708,10 +619,7 @@ fn forward_data_references_are_resolved() {
 fn huge_symbol_addends_do_not_overflow() {
     let result = assemble("A: DB 1\nMOV AX, OFFSET A + 9223372036854775807");
     assert!(!result.succeeded());
-    assert!(result
-        .diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == codes::IMMEDIATE_RANGE));
+    assert!(result.diagnostics.iter().any(|diagnostic| diagnostic.code == codes::IMMEDIATE_RANGE));
 }
 
 #[test]
@@ -723,9 +631,7 @@ fn resolved_memory_preserves_layout_displacement_width() {
         .instructions
         .iter()
         .map(|instruction| match &instruction.operands[1] {
-            ResolvedOperand::Memory {
-                displacement_bytes, ..
-            } => *displacement_bytes,
+            ResolvedOperand::Memory { displacement_bytes, .. } => *displacement_bytes,
             _ => panic!("expected memory operand"),
         })
         .collect();
@@ -763,11 +669,7 @@ fn segment_to_segment_mov_points_at_the_real_idiom() {
         assert!(!result.succeeded(), "{source} must be rejected");
         let diagnostic = &result.diagnostics[0];
         assert_eq!(diagnostic.code, codes::OPERAND_TYPE);
-        assert!(
-            diagnostic.message.contains("MOV AX, CS"),
-            "{}",
-            diagnostic.message
-        );
+        assert!(diagnostic.message.contains("MOV AX, CS"), "{}", diagnostic.message);
     }
     // The sequences the diagnostic recommends really assemble.
     assert!(assemble("MOV AX, CS\nMOV DS, AX").succeeded());
@@ -780,10 +682,7 @@ fn negative_absolute_jump_targets_are_range_errors_not_wrapped_addresses() {
         let result = assemble(source);
         assert!(!result.succeeded(), "{source} must be rejected");
         assert!(
-            result
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == codes::IMMEDIATE_RANGE),
+            result.diagnostics.iter().any(|diagnostic| diagnostic.code == codes::IMMEDIATE_RANGE),
             "{source}: {:#?}",
             result.diagnostics
         );

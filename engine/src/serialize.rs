@@ -27,15 +27,11 @@ pub struct JsonWriter {
 
 impl JsonWriter {
     pub fn new() -> Self {
-        Self {
-            buffer: String::with_capacity(512),
-        }
+        Self { buffer: String::with_capacity(512) }
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
-        Self {
-            buffer: String::with_capacity(capacity),
-        }
+        Self { buffer: String::with_capacity(capacity) }
     }
 
     pub fn finish(self) -> String {
@@ -61,8 +57,7 @@ impl JsonWriter {
                 '\r' => self.buffer.push_str("\\r"),
                 '\t' => self.buffer.push_str("\\t"),
                 character if (character as u32) < 0x20 => {
-                    self.buffer
-                        .push_str(&format!("\\u{:04x}", character as u32));
+                    self.buffer.push_str(&format!("\\u{:04x}", character as u32));
                 }
                 character => self.buffer.push(character),
             }
@@ -205,32 +200,18 @@ pub fn step_json(record: &StepRecord) -> String {
     json.key("address").number(record.address).raw(",");
     json.key("ipBefore").number(record.ip_before).raw(",");
     json.key("ipAfter").number(record.ip_after).raw(",");
-    json.key("mnemonic")
-        .string(record.instruction.mnemonic.as_str())
-        .raw(",");
+    json.key("mnemonic").string(record.instruction.mnemonic.as_str()).raw(",");
     json.key("revision").number(record.source_revision).raw(",");
     json.key("text").string(&record.instruction.text).raw(",");
     json.key("size").number(record.instruction.size).raw(",");
     json.key("bytes").raw("[").raw(&byte_list(&record.bytes)).raw("],");
     json.key("prefetched").boolean(record.prefetched).raw(",");
-    json.key("line")
-        .number(record.instruction.span.line)
-        .raw(",");
-    json.key("column")
-        .number(record.instruction.span.column)
-        .raw(",");
-    json.key("registersBefore")
-        .raw(&register_snapshot(&record.registers_before))
-        .raw(",");
-    json.key("registersAfter")
-        .raw(&register_snapshot(&record.registers_after))
-        .raw(",");
-    json.key("flagsBefore")
-        .raw(&flag_snapshot(&record.flags_before))
-        .raw(",");
-    json.key("flagsAfter")
-        .raw(&flag_snapshot(&record.flags_after))
-        .raw(",");
+    json.key("line").number(record.instruction.span.line).raw(",");
+    json.key("column").number(record.instruction.span.column).raw(",");
+    json.key("registersBefore").raw(&register_snapshot(&record.registers_before)).raw(",");
+    json.key("registersAfter").raw(&register_snapshot(&record.registers_after)).raw(",");
+    json.key("flagsBefore").raw(&flag_snapshot(&record.flags_before)).raw(",");
+    json.key("flagsAfter").raw(&flag_snapshot(&record.flags_after)).raw(",");
 
     json.key("registerChanges").raw("[");
     for (index, change) in record.register_changes().iter().enumerate() {
@@ -266,11 +247,7 @@ pub fn step_json(record: &StepRecord) -> String {
 
 /// Comma-separated decimal bytes, e.g. `184,52,18`.
 fn byte_list(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|byte| byte.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
+    bytes.iter().map(|byte| byte.to_string()).collect::<Vec<_>>().join(",")
 }
 
 /// Human-readable statement of the one way this CPU is not a real 8086.
@@ -291,23 +268,15 @@ pub const FETCH_MODEL: &str = concat!(
 pub fn session_json(session: &ExecutionSession) -> String {
     let mut json = JsonWriter::with_capacity(4096);
     json.raw("{");
-    json.key("status")
-        .string(session.status().as_str())
-        .raw(",");
+    json.key("status").string(session.status().as_str()).raw(",");
     json.key("fetchModel").string(FETCH_MODEL).raw(",");
     json.key("revision").number(session.revision()).raw(",");
     json.key("ip").number(session.ip()).raw(",");
     json.key("stepCount").number(session.step_count()).raw(",");
-    json.key("resumable")
-        .boolean(session.status().is_resumable())
-        .raw(",");
-    json.key("halted")
-        .boolean(session.status() == ExecutionStatus::Halted)
-        .raw(",");
+    json.key("resumable").boolean(session.status().is_resumable()).raw(",");
+    json.key("halted").boolean(session.status() == ExecutionStatus::Halted).raw(",");
     json.key("output").string(&session.cpu().output).raw(",");
-    json.key("terminated")
-        .boolean(session.status() == ExecutionStatus::Terminated)
-        .raw(",");
+    json.key("terminated").boolean(session.status() == ExecutionStatus::Terminated).raw(",");
     json.key("exitCode");
     match session.cpu().exit_code {
         Some(code) => {
@@ -318,12 +287,8 @@ pub fn session_json(session: &ExecutionSession) -> String {
         }
     }
     json.raw(",");
-    json.key("registers")
-        .raw(&register_snapshot(session.registers()))
-        .raw(",");
-    json.key("flags")
-        .raw(&flag_snapshot(session.flags()))
-        .raw(",");
+    json.key("registers").raw(&register_snapshot(session.registers())).raw(",");
+    json.key("flags").raw(&flag_snapshot(session.flags())).raw(",");
     json.key("fault");
     match session.fault() {
         Some(fault) => {
@@ -334,15 +299,9 @@ pub fn session_json(session: &ExecutionSession) -> String {
         }
     }
     json.raw(",");
-    json.key("historyLimit")
-        .number(session.history_limit())
-        .raw(",");
-    json.key("droppedHistory")
-        .number(session.dropped_history())
-        .raw(",");
-    json.key("historyLength")
-        .number(session.history_len())
-        .raw(",");
+    json.key("historyLimit").number(session.history_limit()).raw(",");
+    json.key("droppedHistory").number(session.dropped_history()).raw(",");
+    json.key("historyLength").number(session.history_len()).raw(",");
     json.key("lastStep");
     match session.last_record() {
         Some(record) => {
@@ -360,12 +319,8 @@ pub fn session_json(session: &ExecutionSession) -> String {
 pub fn history_json(session: &ExecutionSession) -> String {
     let mut json = JsonWriter::with_capacity(2048);
     json.raw("{");
-    json.key("historyLimit")
-        .number(session.history_limit())
-        .raw(",");
-    json.key("droppedHistory")
-        .number(session.dropped_history())
-        .raw(",");
+    json.key("historyLimit").number(session.history_limit()).raw(",");
+    json.key("droppedHistory").number(session.dropped_history()).raw(",");
     json.key("history").raw("[");
     for (index, record) in session.history().iter().enumerate() {
         if index > 0 {
@@ -429,9 +384,7 @@ pub fn assembly_json(result: &AssemblyResult) -> String {
 fn diagnostic_json(diagnostic: &Diagnostic) -> String {
     let mut json = JsonWriter::with_capacity(256);
     json.raw("{");
-    json.key("severity")
-        .string(diagnostic.severity.as_str())
-        .raw(",");
+    json.key("severity").string(diagnostic.severity.as_str()).raw(",");
     json.key("code").string(diagnostic.code).raw(",");
     json.key("message").string(&diagnostic.message).raw(",");
     json.key("line").number(diagnostic.span.line).raw(",");
@@ -446,9 +399,7 @@ fn program_json(program: &AssembledProgram) -> String {
     json.raw("{");
     json.key("origin").number(program.origin).raw(",");
     json.key("entry").number(program.entry).raw(",");
-    json.key("instructionCount")
-        .number(program.instructions.len())
-        .raw(",");
+    json.key("instructionCount").number(program.instructions.len()).raw(",");
     json.key("instructions").raw("[");
     for (index, instruction) in program.instructions.iter().enumerate() {
         if index > 0 {
@@ -457,9 +408,7 @@ fn program_json(program: &AssembledProgram) -> String {
         json.raw("{");
         json.key("address").number(instruction.address).raw(",");
         json.key("size").number(instruction.size).raw(",");
-        json.key("mnemonic")
-            .string(instruction.mnemonic.as_str())
-            .raw(",");
+        json.key("mnemonic").string(instruction.mnemonic.as_str()).raw(",");
         json.key("text").string(&instruction.text).raw(",");
         json.key("line").number(instruction.span.line).raw(",");
         json.key("column").number(instruction.span.column).raw(",");
@@ -498,10 +447,7 @@ fn code_size(program: &AssembledProgram) -> u32 {
 /// such as `POP CS` are rejected at run time by the instruction itself and are
 /// not separate mnemonics.
 pub fn supported_mnemonics() -> Vec<&'static str> {
-    crate::instruction::ALL_MNEMONICS
-        .iter()
-        .map(|mnemonic| mnemonic.as_str())
-        .collect()
+    crate::instruction::ALL_MNEMONICS.iter().map(|mnemonic| mnemonic.as_str()).collect()
 }
 
 /// Read a bounded window of memory as `[address, byte]` pairs.
@@ -518,11 +464,7 @@ pub fn memory_window_json(memory: &crate::memory::Memory, address: u32, length: 
         if offset > 0 {
             json.raw(",");
         }
-        json.raw(
-            &memory
-                .read_physical_byte((start + offset) & ADDRESS_MASK)
-                .to_string(),
-        );
+        json.raw(&memory.read_physical_byte((start + offset) & ADDRESS_MASK).to_string());
     }
     json.raw("]");
     json.raw("}");
@@ -551,13 +493,8 @@ pub fn encoding_json(result: &crate::encoder::EncodedProgram) -> String {
         if index != 0 {
             json.raw(",");
         }
-        json.raw("{")
-            .key("address")
-            .number(instruction.address)
-            .raw(",");
-        json.key("mnemonic")
-            .string(instruction.mnemonic.as_str())
-            .raw(",");
+        json.raw("{").key("address").number(instruction.address).raw(",");
+        json.key("mnemonic").string(instruction.mnemonic.as_str()).raw(",");
         json.key("line").number(instruction.span.line).raw(",");
         json.key("column").number(instruction.span.column).raw(",");
         json.key("length").number(instruction.span.length).raw(",");

@@ -152,12 +152,7 @@ mod tests {
 
     #[test]
     fn logic_clears_carry_overflow_and_auxiliary() {
-        let mut flags = Flags {
-            carry: true,
-            overflow: true,
-            auxiliary: true,
-            ..Flags::default()
-        };
+        let mut flags = Flags { carry: true, overflow: true, auxiliary: true, ..Flags::default() };
         flags.set_logic(0, Size::Word);
         assert!(!flags.carry);
         assert!(!flags.overflow);
@@ -168,10 +163,7 @@ mod tests {
 
     #[test]
     fn increment_and_decrement_preserve_carry() {
-        let mut flags = Flags {
-            carry: true,
-            ..Flags::default()
-        };
+        let mut flags = Flags { carry: true, ..Flags::default() };
         flags.set_increment(0x7FFF, Size::Word);
         assert!(flags.carry);
         assert!(flags.overflow);

@@ -59,10 +59,7 @@ pub enum ExecutionStatus {
 impl ExecutionStatus {
     /// True when the session cannot make progress any more.
     pub const fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            Self::Halted | Self::Terminated | Self::Faulted | Self::StepLimitReached
-        )
+        matches!(self, Self::Halted | Self::Terminated | Self::Faulted | Self::StepLimitReached)
     }
 
     /// True when another instruction can be executed.
@@ -159,11 +156,7 @@ impl StepRecord {
         let pairs: [(&'static str, bool, bool); 6] = [
             ("CF", self.flags_before.carry, self.flags_after.carry),
             ("PF", self.flags_before.parity, self.flags_after.parity),
-            (
-                "AF",
-                self.flags_before.auxiliary,
-                self.flags_after.auxiliary,
-            ),
+            ("AF", self.flags_before.auxiliary, self.flags_after.auxiliary),
             ("ZF", self.flags_before.zero, self.flags_after.zero),
             ("SF", self.flags_before.sign, self.flags_after.sign),
             ("OF", self.flags_before.overflow, self.flags_after.overflow),
@@ -171,11 +164,7 @@ impl StepRecord {
         pairs
             .iter()
             .filter(|(_, before, after)| before != after)
-            .map(|(flag, before, after)| FlagChange {
-                flag,
-                before: *before,
-                after: *after,
-            })
+            .map(|(flag, before, after)| FlagChange { flag, before: *before, after: *after })
             .collect()
     }
 }
@@ -276,7 +265,7 @@ impl ExecutionSession {
                 .any(|(a, b)| a.address != b.address || a.size != b.size)
         {
             return Err(
-                "Instruction boundaries changed; preserve instruction sizes and addresses".into(),
+                "Instruction boundaries changed; preserve instruction sizes and addresses".into()
             );
         }
         // A finished program leaves IP one byte past the last instruction (HLT
@@ -284,10 +273,7 @@ impl ExecutionSession {
         // "just past the end of code": editing a halted program and applying it
         // keeps the checkpoint valid and lets the user reset into the change.
         let ip = self.cpu.ip;
-        let inside_code = program
-            .instructions
-            .iter()
-            .any(|instruction| instruction.address == ip);
+        let inside_code = program.instructions.iter().any(|instruction| instruction.address == ip);
         let after_code = program
             .instructions
             .iter()
@@ -399,10 +385,9 @@ impl ExecutionSession {
     pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
         if self.status.is_terminal() {
             return Err(match self.status {
-                ExecutionStatus::Faulted => self
-                    .fault
-                    .clone()
-                    .unwrap_or(RuntimeFault::ExecutionFinished),
+                ExecutionStatus::Faulted => {
+                    self.fault.clone().unwrap_or(RuntimeFault::ExecutionFinished)
+                }
                 ExecutionStatus::StepLimitReached => RuntimeFault::StepLimitExceeded,
                 _ => RuntimeFault::ExecutionFinished,
             });
@@ -456,11 +441,7 @@ impl ExecutionSession {
             return self.status;
         }
 
-        let end = self
-            .cpu
-            .step_count
-            .saturating_add(budget)
-            .min(u64::from(HARD_STEP_LIMIT));
+        let end = self.cpu.step_count.saturating_add(budget).min(u64::from(HARD_STEP_LIMIT));
 
         while self.cpu.step_count < end {
             match self.step() {

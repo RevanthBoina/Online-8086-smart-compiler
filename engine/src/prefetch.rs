@@ -60,11 +60,7 @@ impl PrefetchQueue {
             return false;
         }
         let offset = self.next_fetch_offset;
-        let count = if Memory::physical(self.fetch_segment, offset) & 1 == 1 {
-            1
-        } else {
-            2
-        };
+        let count = if Memory::physical(self.fetch_segment, offset) & 1 == 1 { 1 } else { 2 };
         let mut bytes = Vec::with_capacity(count);
         for _ in 0..count {
             let ip = self.next_fetch_offset;
@@ -80,11 +76,7 @@ impl PrefetchQueue {
             self.next_fetch_offset = ip.wrapping_add(1);
         }
         self.fetch_count = self.fetch_count.saturating_add(1);
-        self.last_fetch = Some(FetchEvent {
-            cs: self.fetch_segment,
-            offset,
-            bytes,
-        });
+        self.last_fetch = Some(FetchEvent { cs: self.fetch_segment, offset, bytes });
         true
     }
     pub fn consume(&mut self) -> Option<QueueEntry> {
@@ -104,10 +96,6 @@ impl PrefetchQueue {
         self.entries.clear();
         self.fetch_segment = cs;
         self.next_fetch_offset = target;
-        self.last_flush = Some(FlushEvent {
-            cs,
-            target,
-            discarded,
-        });
+        self.last_flush = Some(FlushEvent { cs, target, discarded });
     }
 }

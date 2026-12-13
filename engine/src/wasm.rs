@@ -52,11 +52,7 @@ fn allocate(length: usize) -> *mut u8 {
     let pointer = layout_bytes.as_mut_ptr();
     let capacity = layout_bytes.capacity();
     std::mem::forget(layout_bytes);
-    BUFFERS.with(|buffers| {
-        buffers
-            .borrow_mut()
-            .insert(pointer as usize, (length, capacity))
-    });
+    BUFFERS.with(|buffers| buffers.borrow_mut().insert(pointer as usize, (length, capacity)));
     pointer
 }
 
@@ -140,8 +136,7 @@ fn no_session_json() -> String {
     let mut json = serialize::JsonWriter::new();
     json.raw("{");
     json.key("kind").string("no-session").raw(",");
-    json.key("message")
-        .string("No execution session is active. Assemble the source first.");
+    json.key("message").string("No execution session is active. Assemble the source first.");
     json.raw("}");
     json.finish()
 }
@@ -203,10 +198,7 @@ pub extern "C" fn engine_dealloc(pointer: *mut u8, length: usize) {
     let previous = RESULT.with(|result| result.borrow().to_owned());
     if pointer as usize == previous
         && BUFFERS.with(|buffers| {
-            buffers
-                .borrow()
-                .get(&(pointer as usize))
-                .is_some_and(|&(actual, _)| actual == length)
+            buffers.borrow().get(&(pointer as usize)).is_some_and(|&(actual, _)| actual == length)
         })
     {
         RESULT.with(|result| result.replace(0));
@@ -218,11 +210,7 @@ pub extern "C" fn engine_dealloc(pointer: *mut u8, length: usize) {
 #[no_mangle]
 pub extern "C" fn engine_reset_allocator() {
     let pointers: Vec<(usize, usize)> = BUFFERS.with(|buffers| {
-        buffers
-            .borrow()
-            .iter()
-            .map(|(pointer, (length, _))| (*pointer, *length))
-            .collect()
+        buffers.borrow().iter().map(|(pointer, (length, _))| (*pointer, *length)).collect()
     });
     for (pointer, length) in pointers {
         release(pointer as *mut u8, length);
@@ -266,10 +254,7 @@ unsafe fn read_source(pointer: *const u8, length: usize) -> Option<String> {
         return None;
     }
     if !BUFFERS.with(|buffers| {
-        buffers
-            .borrow()
-            .get(&(pointer as usize))
-            .is_some_and(|&(actual, _)| actual == length)
+        buffers.borrow().get(&(pointer as usize)).is_some_and(|&(actual, _)| actual == length)
     }) {
         return None;
     }
@@ -328,9 +313,7 @@ pub unsafe extern "C" fn engine_apply_source(pointer: *const u8, length: usize) 
     let applied = result.program.is_some() && compatibility.is_none();
     let mut json = serialize::JsonWriter::new();
     json.raw("{").key("applied").boolean(applied).raw(",");
-    json.key("report")
-        .raw(&serialize::assembly_json(&result))
-        .raw(",");
+    json.key("report").raw(&serialize::assembly_json(&result)).raw(",");
     json.key("compatibilityError");
     match compatibility {
         Some(message) => {
@@ -480,9 +463,7 @@ pub unsafe extern "C" fn engine_encode(pointer: *const u8, length: usize) -> *mu
     let Some(program) = &assembly.program else {
         let mut json = serialize::JsonWriter::new();
         json.raw("{").key("success").boolean(false).raw(",");
-        json.key("report")
-            .raw(&serialize::assembly_json(&assembly))
-            .raw("}");
+        json.key("report").raw(&serialize::assembly_json(&assembly)).raw("}");
         return store_result(json.finish());
     };
     match crate::encoder::encode(program) {

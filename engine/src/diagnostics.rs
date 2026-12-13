@@ -55,12 +55,7 @@ pub struct Span {
 
 impl Span {
     pub const fn new(offset: usize, line: u32, column: u32, length: u32) -> Self {
-        Self {
-            offset,
-            line,
-            column,
-            length,
-        }
+        Self { offset, line, column, length }
     }
 
     /// Smallest span covering both inputs.
@@ -107,12 +102,7 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Self {
-        Self {
-            severity: Severity::Error,
-            code,
-            message: message.into(),
-            span,
-        }
+        Self { severity: Severity::Error, code, message: message.into(), span }
     }
 
     pub fn is_error(&self) -> bool {
@@ -146,11 +136,8 @@ mod tests {
 
     #[test]
     fn formats_a_diagnostic_with_its_location() {
-        let diagnostic = Diagnostic::error(
-            codes::UNDEFINED_SYMBOL,
-            "unknown label",
-            Span::new(8, 2, 3, 4),
-        );
+        let diagnostic =
+            Diagnostic::error(codes::UNDEFINED_SYMBOL, "unknown label", Span::new(8, 2, 3, 4));
         assert_eq!(diagnostic.to_string(), "error[E4001] at 2:3: unknown label");
     }
 }
