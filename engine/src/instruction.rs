@@ -206,6 +206,131 @@ pub enum Mnemonic {
     Int,
 }
 
+/// Every mnemonic the assembler supports, in declaration order.
+///
+/// The tables elsewhere — encoding, decoding, `serialize::supported_mnemonics`
+/// and the editor's completion list — are cross-checked against this one by
+/// tests, so adding a variant without wiring it up fails the build.
+pub const ALL_MNEMONICS: &[Mnemonic] = &[
+    Mnemonic::Mov,
+    Mnemonic::Add,
+    Mnemonic::Adc,
+    Mnemonic::Sub,
+    Mnemonic::Sbb,
+    Mnemonic::Inc,
+    Mnemonic::Dec,
+    Mnemonic::Mul,
+    Mnemonic::Imul,
+    Mnemonic::Div,
+    Mnemonic::Idiv,
+    Mnemonic::Cmp,
+    Mnemonic::Neg,
+    Mnemonic::And,
+    Mnemonic::Or,
+    Mnemonic::Xor,
+    Mnemonic::Not,
+    Mnemonic::Shl,
+    Mnemonic::Shr,
+    Mnemonic::Sar,
+    Mnemonic::Rol,
+    Mnemonic::Ror,
+    Mnemonic::Rcl,
+    Mnemonic::Rcr,
+    Mnemonic::Jmp,
+    Mnemonic::Je,
+    Mnemonic::Jne,
+    Mnemonic::Ja,
+    Mnemonic::Jbe,
+    Mnemonic::Jc,
+    Mnemonic::Jnc,
+    Mnemonic::Jg,
+    Mnemonic::Jge,
+    Mnemonic::Jl,
+    Mnemonic::Jle,
+    Mnemonic::Jp,
+    Mnemonic::Jnp,
+    Mnemonic::Jo,
+    Mnemonic::Jno,
+    Mnemonic::Js,
+    Mnemonic::Jns,
+    Mnemonic::Jcxz,
+    Mnemonic::Loop,
+    Mnemonic::Loope,
+    Mnemonic::Loopne,
+    Mnemonic::Push,
+    Mnemonic::Pop,
+    Mnemonic::Call,
+    Mnemonic::Ret,
+    Mnemonic::Nop,
+    Mnemonic::Hlt,
+    Mnemonic::Int,
+];
+
+/// Source spellings accepted for each mnemonic, including every alias.
+///
+/// [`ALL_MNEMONICS`] plus the conditional-jump synonyms the parser accepts
+/// (`JZ`, `LOOPNZ`, …). A test proves every entry resolves and every
+/// `Mnemonic::from_name` spelling appears here.
+pub const MNEMONIC_ALIASES: &[&str] = &[
+    "MOV", "ADD", "ADC", "SUB", "SBB", "INC", "DEC", "MUL", "IMUL", "DIV", "IDIV", "CMP", "NEG",
+    "AND", "OR", "XOR", "NOT", "SHL", "SAL", "SHR", "SAR", "ROL", "ROR", "RCL", "RCR", "JMP", "JE",
+    "JZ", "JNE", "JNZ", "JA", "JNBE", "JBE", "JNA", "JB", "JNAE", "JC", "JAE", "JNB", "JNC", "JG",
+    "JNLE", "JGE", "JNL", "JL", "JNGE", "JLE", "JNG", "JP", "JPE", "JNP", "JPO", "JO", "JNO", "JS",
+    "JNS", "JCXZ", "LOOP", "LOOPE", "LOOPZ", "LOOPNE", "LOOPNZ", "PUSH", "POP", "CALL", "RET",
+    "NOP", "HLT", "INT",
+];
+
+#[cfg(test)]
+mod enum_tests {
+    use super::*;
+
+    #[test]
+    fn every_variant_is_listed_once_in_all_mnemonics() {
+        for mnemonic in ALL_MNEMONICS {
+            assert_eq!(
+                ALL_MNEMONICS.iter().filter(|item| *item == mnemonic).count(),
+                1,
+                "{mnemonic:?} appears twice in ALL_MNEMONICS"
+            );
+        }
+        // Plausible upper bound: the 8086 subset this crate models is under 80.
+        assert!(ALL_MNEMONICS.len() < 80);
+    }
+
+    #[test]
+    fn every_alias_resolves_and_every_variant_has_an_alias() {
+        for alias in MNEMONIC_ALIASES {
+            assert!(
+                Mnemonic::from_name(alias).is_some(),
+                "alias {alias} does not resolve"
+            );
+        }
+        for mnemonic in ALL_MNEMONICS {
+            assert!(
+                MNEMONIC_ALIASES
+                    .iter()
+                    .any(|alias| Mnemonic::from_name(alias) == Some(*mnemonic)),
+                "{mnemonic:?} has no spelling in MNEMONIC_ALIASES"
+            );
+            // `as_str` must round-trip through `from_name`.
+            assert_eq!(
+                Mnemonic::from_name(mnemonic.as_str()),
+                Some(*mnemonic),
+                "{mnemonic:?} does not round-trip through as_str"
+            );
+        }
+    }
+
+    #[test]
+    fn supported_mnemonic_table_matches_the_enum() {
+        let listed = crate::serialize::supported_mnemonics();
+        assert_eq!(listed.len(), ALL_MNEMONICS.len());
+        for mnemonic in ALL_MNEMONICS {
+            assert!(listed.contains(&mnemonic.as_str()), "{mnemonic:?} is missing");
+        }
+    }
+}
+
 impl Mnemonic {
     pub fn from_name(name: &str) -> Option<Self> {
         let upper = name.to_ascii_uppercase();
@@ -403,10 +528,6 @@ impl Expr {
             span,
         }
     }
-
-    pub fn is_constant(&self) -> bool {
-        self.symbol.is_none()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,6 +536,11 @@ pub struct MemoryOperand {
     pub base: Option<Register>,
     pub index: Option<Register>,
     pub displacement: Expr,
+    /// True when the source wrote a newline between `[` and the closing bracket
+    /// without a `+`/`-`, e.g. `[BX` and `SI]` on consecutive lines.
+    pub newline_in_brackets: bool,
+    /// True when the source used an explicit segment override such as `ES:[BX]`.
+    pub segment_override: bool,
     pub span: Span,
 }
 
@@ -564,6 +690,17 @@ pub struct AssembledInstruction {
     pub operands: Vec<ResolvedOperand>,
     pub source_values: Vec<SourceValue>,
     pub span: Span,
+    /// The exact machine-code bytes fetched for this instruction. Filled in by
+    /// the CPU; empty until the instruction has been fetched.
+    pub encoded: Vec<u8>,
+}
+
+impl AssembledInstruction {
+    /// Attach the machine-code bytes that were actually fetched.
+    pub fn with_bytes(mut self, encoded: Vec<u8>) -> Self {
+        self.encoded = encoded;
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -635,16 +772,17 @@ pub fn is_reserved_name(name: &str) -> bool {
         )
 }
 
-/// Mnemonics that are recognised as real 8086 instructions but intentionally
-/// not implemented in this phase. Reporting these separately from typos keeps
-/// compiler diagnostics honest.
+/// Mnemonics that are real *8086* instructions but not implemented by this
+/// interpreter. Reporting these separately from typos keeps compiler
+/// diagnostics honest. Instructions introduced after the 8086 (`PUSHA`,
+/// `ENTER`, `BOUND`, `ARPL`, …) are deliberately absent: they are reported as
+/// unknown for the target CPU, not as "not supported yet".
 pub const KNOWN_UNSUPPORTED_MNEMONICS: &[&str] = &[
     "AAA", "AAD", "AAM", "AAS", "CBW", "CLC", "CLD", "CLI", "CMC", "CMPSB", "CMPSW", "CWD", "DAA",
     "DAS", "ESC", "IN", "INT3", "INTO", "IRET", "LAHF", "LDS", "LEA", "LES", "LODSB", "LODSW",
     "MOVSB", "MOVSW", "OUT", "POPF", "PUSHF", "REP", "REPE", "REPNE", "REPNZ", "REPZ", "RETF",
     "SAHF", "SCASB", "SCASW", "STC", "STD", "STI", "STOSB", "STOSW", "TEST", "WAIT", "XCHG",
-    "XLAT", "LOCK", "MOVS", "STOS", "LODS", "SCAS", "CMPS", "INS", "OUTS", "PUSHA", "POPA",
-    "ENTER", "LEAVE", "BOUND", "ARPL",
+    "XLAT", "LOCK", "MOVS", "STOS", "LODS", "SCAS", "CMPS", "INS", "OUTS",
 ];
 
 #[cfg(test)]
@@ -657,6 +795,17 @@ mod tests {
         assert_eq!(Register::from_name("Dh"), Some(Register::Dh));
         assert_eq!(Register::from_name("DS"), Some(Register::Ds));
         assert_eq!(Register::from_name("IP"), None);
+    }
+
+    #[test]
+    fn mnemonic_tables_are_case_insensitive_and_complete() {
+        // Cross-check the hand-maintained lists against the enum.
+        for alias in super::MNEMONIC_ALIASES {
+            assert!(
+                Mnemonic::from_name(&alias.to_ascii_lowercase()).is_some(),
+                "alias {alias} does not resolve in lower case"
+            );
+        }
     }
 
     #[test]

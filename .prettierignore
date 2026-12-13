@@ -1,0 +1,11 @@
+# Generated or vendored output.
+dist/
+node_modules/
+target/
+web/public/engine.wasm
+web/src/generated/engine.wasm
+package-lock.json
+Cargo.lock
+playwright-report/
+test-results/
+*.md

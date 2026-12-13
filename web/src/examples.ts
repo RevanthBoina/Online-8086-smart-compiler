@@ -3,7 +3,6 @@
 export type Example = {
   id: string;
   name: string;
-  description: string;
   source: string;
 };
 
@@ -11,7 +10,6 @@ export const examples: Example[] = [
   {
     id: 'sum',
     name: 'Add two numbers',
-    description: 'The canonical first program: AX = 000F.',
     source: `; Add two numbers and keep the result
 MOV AX, 5
 MOV BX, 10
@@ -24,7 +22,6 @@ HLT
   {
     id: 'flags',
     name: 'Carry and overflow',
-    description: 'Watch CF, PF, AF and ZF change as AX wraps around.',
     source: `; 0FFFFh + 1 wraps to zero and sets every carry-style flag
 MOV AX, 0FFFFh
 ADD AX, 1
@@ -39,7 +36,6 @@ HLT
   {
     id: 'loop',
     name: 'Count with LOOP',
-    description: 'A real CX-driven loop: AX counts to 5.',
     source: `; Count from 0 to 5 using LOOP
 MOV CX, 5
 MOV AX, 0
@@ -54,7 +50,6 @@ HLT
   {
     id: 'memory',
     name: 'Read and write memory',
-    description: 'Store a word in memory, read it back, then inspect the bytes.',
     source: `; Words are little-endian in memory
 value: DW 1234h
 message: DB 'Hi', 0
@@ -70,7 +65,6 @@ HLT
   {
     id: 'conditional',
     name: 'Compare and branch',
-    description: 'CMP plus a conditional jump picks the larger value.',
     source: `; Keep the larger of AX and BX in CX
 MOV AX, 9
 MOV BX, 4
@@ -89,7 +83,6 @@ HLT
   {
     id: 'bytes',
     name: 'Byte arithmetic',
-    description: 'Byte registers update their 16-bit parents.',
     source: `; Byte operations only touch their half of the word
 MOV AX, 1234h
 MOV AL, 56h

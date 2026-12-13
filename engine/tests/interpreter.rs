@@ -1,18 +1,17 @@
+//! Interpreter semantics: shifts, multiply/divide, the stack, DOS interrupts,
+//! rewind, checkpoints and the hard step limit.
+//!
+//! The fixtures (`session`, `halted`, `program`) come from `support`, so this
+//! file only asserts behaviour.
+
+mod support;
+
 use assembly_engine::{
     assemble,
     execution::{ExecutionSession, ExecutionStatus},
 };
+use support::{halted, session};
 
-fn session(source: &str) -> ExecutionSession {
-    let result = assemble(source);
-    assert!(result.succeeded(), "{:?}", result.diagnostics);
-    ExecutionSession::new(result.program.unwrap())
-}
-fn halted(source: &str) -> ExecutionSession {
-    let mut s = session(source);
-    assert_eq!(s.run(1000), ExecutionStatus::Halted, "{:?}", s.fault());
-    s
-}
 #[test]
 fn shifts_and_rotations_use_full_count_and_preserve_zero_count() {
     let s = halted("MOV AX, 8001h\nSHL AX, 1\nHLT");

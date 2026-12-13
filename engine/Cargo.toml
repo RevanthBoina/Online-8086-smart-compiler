@@ -2,6 +2,11 @@
 name = "assembly-engine"
 version = "0.1.0"
 edition = "2021"
+description = "8086 assembler, encoder, decoder and stepping interpreter compiled to WebAssembly."
+license = "Apache-2.0"
+authors = ["Boina Revanth <revanthb.7766@gmail.com>"]
+repository = "https://github.com/RevanthBoina/Online-8086-smart-compiler"
+readme = "../README.md"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

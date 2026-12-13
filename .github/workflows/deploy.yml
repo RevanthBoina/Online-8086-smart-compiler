@@ -17,8 +17,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The same reusable workflow CI runs: formatting, Clippy, Rust tests, the WASM
+  # build, frontend lint/format/tests, the production build and the browser
+  # suite. Nothing is deployed that was not verified first.
+  verify:
+    name: Verify before deploying
+    uses: ./.github/workflows/verify.yml
+
   build:
     name: Build the compiler for GitHub Pages
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repository
@@ -27,7 +35,7 @@ jobs:
       - name: Install the Rust toolchain and WASM target
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.88.0
+          toolchain: '1.88.0'
           targets: wasm32-unknown-unknown
 
       - name: Install Node.js
@@ -75,6 +83,8 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy
         id: deployment
@@ -111,3 +121,33 @@ jobs:
           fi
           fetch "$base/$wasm" "$temp/engine.wasm"
           test "$(head -c 4 "$temp/engine.wasm" | od -An -tx1 | tr -d ' \n')" = 0061736d
+
+  # The specs in web/tests/live.spec.ts only run when LIVE_BASE_URL points at a
+  # deployment. Without this job they were dead code.
+  browser:
+    name: Drive the deployed compiler in Chromium
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Live browser suite
+        run: npx playwright test web/tests/live.spec.ts
+        env:
+          LIVE_BASE_URL: ${{ needs.deploy.outputs.page_url }}
+          CI: '1'
+
+      - name: Playwright failure report
+        if: failure()
+        run: node scripts/report-e2e.mjs

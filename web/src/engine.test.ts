@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ABI_VERSION, ENGINE_WASM_URL, Engine, EngineError, engineFromBytes, loadEngine } from './engine';
+import {
+  ABI_VERSION,
+  ENGINE_WASM_URL,
+  Engine,
+  EngineError,
+  engineFromBytes,
+  loadEngine,
+} from './engine';
 import { wasmBytes, stubWasmFetch } from '../tests/setup';
 
 async function realEngine(): Promise<Engine> {
@@ -14,7 +21,9 @@ describe('engine module', () => {
   });
 
   it('reports a missing module instead of pretending to work', async () => {
-    await expect(loadEngine('http://invalid/engine.wasm')).rejects.toMatchObject({ reason: 'missing' });
+    await expect(loadEngine('http://invalid/engine.wasm')).rejects.toMatchObject({
+      reason: 'missing',
+    });
   });
 
   it('rejects an incompatible ABI', () => {
@@ -27,7 +36,10 @@ describe('engine module', () => {
 
   it('rejects a module that is missing exports', () => {
     const fake = {
-      exports: { engine_abi_version: () => ABI_VERSION, memory: new WebAssembly.Memory({ initial: 1 }) },
+      exports: {
+        engine_abi_version: () => ABI_VERSION,
+        memory: new WebAssembly.Memory({ initial: 1 }),
+      },
     } as unknown as WebAssembly.Instance;
     expect(() => Engine.fromInstance(fake)).toThrow(/missing engine_alloc/);
   });
@@ -61,8 +73,12 @@ describe('engine ABI v4', () => {
     engine.assemble('MOV AX, 1\nHLT');
     engine.step();
     const before = engine.sessionState();
-    const image = engine.encode('MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h');
-    expect(Array.from(image.bytes)).toEqual([0xb8, 0x34, 0x12, 0x89, 0xc3, 0x01, 0xd8, 0xf4, 0xab, 0xcd, 0x34, 0x12]);
+    const image = engine.encode(
+      'MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h',
+    );
+    expect(Array.from(image.bytes)).toEqual([
+      0xb8, 0x34, 0x12, 0x89, 0xc3, 0x01, 0xd8, 0xf4, 0xab, 0xcd, 0x34, 0x12,
+    ]);
     expect(image).toMatchObject({ origin: 0, entry: 0, codeSize: 8, dataSize: 4 });
     expect(engine.sessionState()).toEqual(before);
     expect(() => engine.encode('MOV AX, unknown_symbol')).toThrow();
@@ -76,7 +92,12 @@ describe('engine ABI v4', () => {
     expect(report.success).toBe(true);
     expect(report.program?.instructionCount).toBe(5);
     expect(report.program?.codeSize).toBe(11);
-    expect(report.program?.instructions[0]).toMatchObject({ address: 0, size: 3, mnemonic: 'MOV', line: 1 });
+    expect(report.program?.instructions[0]).toMatchObject({
+      address: 0,
+      size: 3,
+      mnemonic: 'MOV',
+      line: 1,
+    });
     engine.dispose();
   });
 

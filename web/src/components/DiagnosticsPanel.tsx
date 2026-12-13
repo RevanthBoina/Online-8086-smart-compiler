@@ -9,7 +9,13 @@ type Props = {
   onSelect: (line: number, column: number) => void;
 };
 
-function DiagnosticRow({ diagnostic, onSelect }: { diagnostic: Diagnostic; onSelect: Props['onSelect'] }) {
+function DiagnosticRow({
+  diagnostic,
+  onSelect,
+}: {
+  diagnostic: Diagnostic;
+  onSelect: Props['onSelect'];
+}) {
   return (
     <li>
       <button
@@ -35,8 +41,8 @@ function DiagnosticRow({ diagnostic, onSelect }: { diagnostic: Diagnostic; onSel
 export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props) {
   const diagnostics = report?.diagnostics ?? [];
   const faultLine = fault?.line ?? null;
-  const errors = diagnostics.filter(diagnostic => diagnostic.severity === 'error');
-  const warnings = diagnostics.filter(diagnostic => diagnostic.severity === 'warning');
+  const errors = diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
+  const warnings = diagnostics.filter((diagnostic) => diagnostic.severity === 'warning');
 
   let summary: { tone: string; title: string; detail: string };
   if (!report) {
@@ -71,7 +77,11 @@ export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props
         </span>
       </div>
 
-      <div className={`build-summary ${summary.tone}`} aria-live="polite" data-testid="build-summary">
+      <div
+        className={`build-summary ${summary.tone}`}
+        aria-live="polite"
+        data-testid="build-summary"
+      >
         <span className="build-dot" aria-hidden="true" />
         <div>
           <strong>{summary.title}</strong>
@@ -83,11 +93,17 @@ export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props
         <div className="runtime-fault" role="alert" data-testid="runtime-fault">
           <div className="fault-head">
             <span className="fault-kind">{fault.kind}</span>
-            {fault.address !== null ? <span className="mono muted">offset {hexAddress(fault.address)}</span> : null}
+            {fault.address !== null ? (
+              <span className="mono muted">offset {hexAddress(fault.address)}</span>
+            ) : null}
           </div>
           <p>{fault.message}</p>
           {faultLine ? (
-            <button type="button" className="link" onClick={() => onSelect(faultLine.line, faultLine.column)}>
+            <button
+              type="button"
+              className="link"
+              onClick={() => onSelect(faultLine.line, faultLine.column)}
+            >
               Go to line {faultLine.line}, column {faultLine.column}
             </button>
           ) : null}
@@ -106,11 +122,14 @@ export function DiagnosticsPanel({ report, fault, busy, error, onSelect }: Props
       {diagnostics.length > 0 ? (
         <ul className="diagnostic-list" data-testid="diagnostics">
           {[...errors, ...warnings].map((diagnostic, index) => (
-            <DiagnosticRow key={`${diagnostic.code}-${index}`} diagnostic={diagnostic} onSelect={onSelect} />
+            <DiagnosticRow
+              key={`${diagnostic.code}-${index}`}
+              diagnostic={diagnostic}
+              onSelect={onSelect}
+            />
           ))}
         </ul>
       ) : null}
-
     </section>
   );
 }

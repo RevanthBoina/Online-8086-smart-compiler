@@ -1,4 +1,7 @@
+mod support;
+
 use assembly_engine::{assemble, encoder::encode};
+use support::{CANONICAL_BYTES, CANONICAL_SOURCE};
 
 fn bytes(source: &str) -> Vec<u8> {
     let result = assemble(source);
@@ -7,25 +10,9 @@ fn bytes(source: &str) -> Vec<u8> {
 }
 
 #[test]
-fn golden_flat_image() {
-    let result = assemble(
-        "MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h",
-    );
-    assert!(result.succeeded(), "{:#?}", result.diagnostics);
-    let encoded = encode(&result.program.unwrap()).unwrap();
-    assert_eq!(
-        encoded.bytes,
-        [0xb8, 0x34, 0x12, 0x89, 0xc3, 0x01, 0xd8, 0xf4, 0xab, 0xcd, 0x34, 0x12]
-    );
-    assert_eq!(
-        (
-            encoded.origin,
-            encoded.entry,
-            encoded.code_size,
-            encoded.data_size
-        ),
-        (0, 0, 8, 4)
-    );
+fn canonical_program_has_the_documented_bytes() {
+    assert_eq!(bytes(CANONICAL_SOURCE), CANONICAL_BYTES);
+    assert_eq!(bytes("HLT"), [0xf4]);
 }
 
 #[test]
@@ -119,4 +106,21 @@ fn source_values_come_from_the_assembler() {
         .source_values
         .iter()
         .any(|v| v.value == 255 && v.size.bits() == 8 && v.span.line == 3));
+}
+
+#[test]
+fn direct_word_stores_emit_their_displacement() {
+    // `[disp16]` is mode 00 / r/m 110, whose two bytes *are* the address. The
+    // layout always reserves them, so the encoder must always emit them.
+    assert_eq!(bytes("MOV [1234h], AX"), [0x89, 0x06, 0x34, 0x12]);
+    assert_eq!(bytes("MOV AX, [1234h]"), [0x8b, 0x06, 0x34, 0x12]);
+    assert_eq!(bytes("MOV BX, [BX]"), [0x8b, 0x1f]);
+    assert_eq!(bytes("MOV BX, [BP]"), [0x8b, 0x5e, 0x00]);
+}
+
+#[test]
+fn based_displacement_accepts_sixteen_bit_unsigned_values() {
+    // `[BX+0FFFFh]` is a negative byte displacement at the machine-code level.
+    assert_eq!(bytes("MOV AX, [BX+0FFFFh]"), [0x8b, 0x47, 0xff]);
+    assert_eq!(bytes("MOV AX, [BX+0FFh]"), [0x8b, 0x87, 0xff, 0x00]);
 }

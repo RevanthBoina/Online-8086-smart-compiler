@@ -14,7 +14,7 @@ vi.mock('@monaco-editor/react', () => ({
     <textarea
       aria-label="assembly source"
       value={value ?? ''}
-      onChange={event => onChange?.(event.target.value)}
+      onChange={(event) => onChange?.(event.target.value)}
     />
   ),
 }));
@@ -30,11 +30,14 @@ afterEach(() => {
 
 async function renderCompiler() {
   render(<App />);
-  await waitFor(() => expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Ready/));
+  await waitFor(() =>
+    expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Ready/),
+  );
 }
 
 function openPanel(name: string) {
-  if (!screen.queryByLabelText('Inspector')) fireEvent.click(screen.getByRole('button', { name: 'Inspector' }));
+  if (!screen.queryByLabelText('Inspector'))
+    fireEvent.click(screen.getByRole('button', { name: 'Inspector' }));
   fireEvent.click(screen.getByRole('button', { name }));
 }
 
@@ -54,7 +57,9 @@ describe('8086 Smart Compiler workspace', () => {
     expect(screen.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeInTheDocument();
     expect(screen.queryByText('main.asm')).not.toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Engine connection' })).toHaveTextContent(/Ready/);
-    expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('MOV AX, 5');
+    expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain(
+      'MOV AX, 5',
+    );
   });
 
   it('accepts edited assembly source', async () => {
@@ -75,7 +80,9 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('renders real diagnostics and their locations', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nSHL AX, 2\n' } });
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'MOV AX, 1\nSHL AX, 2\n' },
+    });
     fireEvent.click(screen.getByTestId('control-assemble'));
     fireEvent.click(screen.getByRole('button', { name: /Errors · View diagnostics/ }));
     await waitFor(() => expect(screen.getByTestId('diagnostics')).toBeInTheDocument());
@@ -141,24 +148,32 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('pauses and resumes cooperative batches and cancels on reset', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV CX, 0FFFFh\nagain: LOOP again\nHLT\n' } });
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'MOV CX, 0FFFFh\nagain: LOOP again\nHLT\n' },
+    });
     fireEvent.click(screen.getByTestId('control-assemble'));
     await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
     fireEvent.click(screen.getByTestId('control-run'));
     expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
-    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent(/running · [1-9]/));
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: '' })).toHaveTextContent(/running · [1-9]/),
+    );
     fireEvent.click(screen.getByTestId('control-run'));
     expect(screen.getByTestId('control-run')).toHaveTextContent('Continue');
     fireEvent.click(screen.getByTestId('control-run'));
     expect(screen.getByTestId('control-run')).toHaveTextContent('Pause');
     fireEvent.click(screen.getByTestId('control-reset'));
     expect(screen.getByTestId('control-run')).toHaveTextContent('Run');
-    await waitFor(() => expect(screen.getByRole('status', { name: '' })).toHaveTextContent('ready · 0 steps'));
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: '' })).toHaveTextContent('ready · 0 steps'),
+    );
   });
 
   it('cancels scheduled execution when the source changes', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'again: JMP again' } });
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'again: JMP again' },
+    });
     fireEvent.click(screen.getByTestId('control-assemble'));
     await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
     fireEvent.click(screen.getByTestId('control-run'));
@@ -197,7 +212,9 @@ describe('8086 Smart Compiler workspace', () => {
     expect(within(screen.getByTestId('mem-00001')).getByText('12')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('control-step'));
-    await waitFor(() => expect(within(screen.getByTestId('mem-00020')).getByText('CD')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(within(screen.getByTestId('mem-00020')).getByText('CD')).toBeInTheDocument(),
+    );
     expect(screen.getByTestId('mem-00020').className).toContain('changed');
     expect(screen.getByTestId('mem-00021').className).toContain('changed');
   });
@@ -215,7 +232,9 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('surfaces runtime faults with their source line', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 1\nDIV BL\n' } });
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'MOV AX, 1\nDIV BL\n' },
+    });
     fireEvent.click(screen.getByTestId('control-assemble'));
     await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
 
@@ -247,7 +266,12 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('shows Rust DOS output and termination in the selected panel', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: "MOV DX, OFFSET msg\nMOV AH, 09h\nINT 21h\nMOV AX, 4C00h\nINT 21h\nmsg: DB 'Hello from 8086!$'" } });
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: {
+        value:
+          "MOV DX, OFFSET msg\nMOV AH, 09h\nINT 21h\nMOV AX, 4C00h\nINT 21h\nmsg: DB 'Hello from 8086!$'",
+      },
+    });
     fireEvent.click(screen.getByTestId('control-assemble'));
     await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
     fireEvent.click(screen.getByTestId('control-run'));
@@ -284,7 +308,9 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('adjusts execution speed while running', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'again: JMP again' } });
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'again: JMP again' },
+    });
     fireEvent.click(screen.getByTestId('control-assemble'));
     fireEvent.click(screen.getByTestId('control-run'));
     const slider = screen.getByLabelText('Execution speed');
@@ -296,7 +322,45 @@ describe('8086 Smart Compiler workspace', () => {
 
   it('loads a different example program', async () => {
     await renderCompiler();
-    fireEvent.change(screen.getByLabelText('Load an example program'), { target: { value: 'loop' } });
-    expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('again:');
+    fireEvent.change(screen.getByLabelText('Load an example program'), {
+      target: { value: 'loop' },
+    });
+    expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain(
+      'again:',
+    );
+  });
+});
+
+describe('applying edits to a finished program', () => {
+  it('applies edits after a normal HLT by restarting the session', async () => {
+    await renderCompiler();
+    const editor = screen.getByLabelText('assembly source');
+    fireEvent.change(editor, { target: { value: 'MOV AX, 3\nADD AX, 4\nHLT' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-run')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getByText(/halted/)).toBeInTheDocument());
+
+    // Editing a halted program cannot "continue": IP is past the last
+    // instruction. The button says so, and still applies the new code.
+    fireEvent.change(editor, { target: { value: 'MOV AX, 3\nADD AX, 5\nHLT' } });
+    const apply = screen.getByTestId('control-apply');
+    expect(apply).toHaveTextContent('Apply Changes & Reset');
+    fireEvent.click(apply);
+    await waitFor(() => expect(register('AX')).toBe('0008'));
+    await waitFor(() => expect(screen.getByText(/halted/)).toBeInTheDocument());
+  });
+
+  it('still continues a paused program in place', async () => {
+    await renderCompiler();
+    const editor = screen.getByLabelText('assembly source');
+    fireEvent.change(editor, { target: { value: 'MOV AX, 3\nADD AX, 4\nHLT' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.change(editor, { target: { value: 'MOV AX, 3\nADD AX, 5\nHLT' } });
+    expect(screen.getByTestId('control-apply')).toHaveTextContent('Apply Changes & Continue');
+    fireEvent.click(screen.getByTestId('control-apply'));
+    await waitFor(() => expect(register('AX')).toBe('0008'));
   });
 });

@@ -1,28 +1,10 @@
-use assembly_engine::assemble;
+mod support;
+
 use assembly_engine::execution::{ExecutionSession, ExecutionStatus};
-use assembly_engine::instruction::{AssembledProgram, Mnemonic, Register, ResolvedOperand};
+use assembly_engine::instruction::{Mnemonic, Register, ResolvedOperand};
 use assembly_engine::CpuStatus;
 use assembly_engine::{FaultLocation, RuntimeFault, HARD_STEP_LIMIT};
-
-fn program(source: &str) -> AssembledProgram {
-    let result = assemble(source);
-    assert!(
-        result.succeeded(),
-        "expected successful assembly, diagnostics: {:#?}",
-        result.diagnostics
-    );
-    result.program.expect("program")
-}
-
-fn start(source: &str) -> ExecutionSession {
-    ExecutionSession::new(program(source))
-}
-
-fn halted(source: &str) -> ExecutionSession {
-    let mut session = start(source);
-    assert_eq!(session.run(1_000), ExecutionStatus::Halted);
-    session
-}
+use support::{halted as halted_session, program, session as start};
 
 #[test]
 fn initial_cpu_state_is_documented() {
@@ -41,7 +23,7 @@ fn initial_cpu_state_is_documented() {
 
 #[test]
 fn program_one_sums_three_and_four() {
-    let session = halted("MOV AX, 3\nADD AX, 4\nHLT");
+    let session = halted_session("MOV AX, 3\nADD AX, 4\nHLT");
     assert_eq!(session.registers().ax, 7);
     assert_eq!(session.status(), ExecutionStatus::Halted);
     assert_eq!(session.step_count(), 3);
@@ -50,27 +32,27 @@ fn program_one_sums_three_and_four() {
 
 #[test]
 fn program_two_subtracts_and_yields_six() {
-    let session = halted("MOV AX, 10\nSUB AX, 4\nHLT");
+    let session = halted_session("MOV AX, 10\nSUB AX, 4\nHLT");
     assert_eq!(session.registers().ax, 6);
 }
 
 #[test]
 fn program_three_reads_declared_memory() {
-    let session = halted("value: DB 6\nMOV AL, [value]\nHLT");
+    let session = halted_session("value: DB 6\nMOV AL, [value]\nHLT");
     assert_eq!(session.registers().ax, 6);
     assert_eq!(session.memory().read_byte(0, 0), 6);
 }
 
 #[test]
 fn byte_register_writes_preserve_siblings() {
-    let session = halted("MOV AX, 1234h\nMOV AL, 56h\nMOV AH, 78h\nMOV BX, AX\nHLT");
+    let session = halted_session("MOV AX, 1234h\nMOV AL, 56h\nMOV AH, 78h\nMOV BX, AX\nHLT");
     assert_eq!(session.registers().ax, 0x7856);
     assert_eq!(session.registers().bx, 0x7856);
 }
 
 #[test]
 fn segment_registers_can_be_loaded_except_cs() {
-    let session = halted("MOV AX, 1234h\nMOV DS, AX\nMOV ES, AX\nMOV SS, AX\nHLT");
+    let session = halted_session("MOV AX, 1234h\nMOV DS, AX\nMOV ES, AX\nMOV SS, AX\nHLT");
     let registers = session.registers();
     assert_eq!(registers.ds, 0x1234);
     assert_eq!(registers.es, 0x1234);
@@ -80,7 +62,7 @@ fn segment_registers_can_be_loaded_except_cs() {
 
 #[test]
 fn add_sets_carry_zero_parity_and_auxiliary() {
-    let session = halted("MOV AX, 0FFFFh\nADD AX, 1\nHLT");
+    let session = halted_session("MOV AX, 0FFFFh\nADD AX, 1\nHLT");
     assert_eq!(session.registers().ax, 0);
     let flags = session.flags();
     assert!(flags.carry);
@@ -93,13 +75,13 @@ fn add_sets_carry_zero_parity_and_auxiliary() {
 
 #[test]
 fn signed_overflow_is_detected_for_add_and_sub() {
-    let addition = halted("MOV AX, 7FFFh\nADD AX, 1\nHLT");
+    let addition = halted_session("MOV AX, 7FFFh\nADD AX, 1\nHLT");
     assert_eq!(addition.registers().ax, 0x8000);
     assert!(addition.flags().overflow);
     assert!(addition.flags().sign);
     assert!(!addition.flags().carry);
 
-    let subtraction = halted("MOV AX, 8000h\nSUB AX, 1\nHLT");
+    let subtraction = halted_session("MOV AX, 8000h\nSUB AX, 1\nHLT");
     assert_eq!(subtraction.registers().ax, 0x7FFF);
     assert!(subtraction.flags().overflow);
     assert!(!subtraction.flags().sign);
@@ -107,7 +89,7 @@ fn signed_overflow_is_detected_for_add_and_sub() {
 
 #[test]
 fn subtraction_sets_borrow_sign_and_parity() {
-    let session = halted("MOV AX, 0\nSUB AX, 1\nHLT");
+    let session = halted_session("MOV AX, 0\nSUB AX, 1\nHLT");
     assert_eq!(session.registers().ax, 0xFFFF);
     let flags = session.flags();
     assert!(flags.carry);
@@ -119,29 +101,29 @@ fn subtraction_sets_borrow_sign_and_parity() {
 
 #[test]
 fn adc_and_sbb_consume_and_produce_carry() {
-    let adc = halted("MOV AX, 0FFFFh\nADD AX, 1\nMOV BX, 0\nADC BX, 0\nHLT");
+    let adc = halted_session("MOV AX, 0FFFFh\nADD AX, 1\nMOV BX, 0\nADC BX, 0\nHLT");
     assert_eq!(adc.registers().bx, 1);
     assert!(!adc.flags().carry);
 
-    let sbb = halted("MOV AX, 1\nSUB AX, 2\nMOV BX, 5\nSBB BX, 3\nHLT");
+    let sbb = halted_session("MOV AX, 1\nSUB AX, 2\nMOV BX, 5\nSBB BX, 3\nHLT");
     assert_eq!(sbb.registers().bx, 1);
     assert!(!sbb.flags().carry);
 }
 
 #[test]
 fn inc_and_dec_preserve_carry() {
-    let increment = halted("MOV AX, 0FFFFh\nADD AX, 1\nINC AX\nHLT");
+    let increment = halted_session("MOV AX, 0FFFFh\nADD AX, 1\nINC AX\nHLT");
     assert_eq!(increment.registers().ax, 1);
     assert!(increment.flags().carry);
 
-    let decrement = halted("MOV AX, 0\nSUB AX, 1\nDEC AX\nHLT");
+    let decrement = halted_session("MOV AX, 0\nSUB AX, 1\nDEC AX\nHLT");
     assert_eq!(decrement.registers().ax, 0xFFFE);
     assert!(decrement.flags().carry);
 }
 
 #[test]
 fn cmp_only_updates_flags() {
-    let session = halted("MOV AX, 5\nCMP AX, 7\nHLT");
+    let session = halted_session("MOV AX, 5\nCMP AX, 7\nHLT");
     assert_eq!(session.registers().ax, 5);
     let flags = session.flags();
     assert!(flags.carry);
@@ -186,12 +168,12 @@ fn logical_operations_clear_carry_overflow_and_auxiliary() {
 
 #[test]
 fn neg_sets_flags_and_zero_negation_clears_carry() {
-    let negative = halted("MOV AX, 1\nNEG AX\nHLT");
+    let negative = halted_session("MOV AX, 1\nNEG AX\nHLT");
     assert_eq!(negative.registers().ax, 0xFFFF);
     assert!(negative.flags().carry);
     assert!(negative.flags().sign);
 
-    let zero = halted("MOV AX, 0\nNEG AX\nHLT");
+    let zero = halted_session("MOV AX, 0\nNEG AX\nHLT");
     assert_eq!(zero.registers().ax, 0);
     assert!(!zero.flags().carry);
     assert!(zero.flags().zero);
@@ -199,7 +181,7 @@ fn neg_sets_flags_and_zero_negation_clears_carry() {
 
 #[test]
 fn byte_operations_use_byte_width_flags() {
-    let session = halted("MOV AL, 7Fh\nADD AL, 1\nHLT");
+    let session = halted_session("MOV AL, 7Fh\nADD AL, 1\nHLT");
     assert_eq!(session.registers().ax, 0x0080);
     assert!(session.flags().overflow);
     assert!(session.flags().sign);
@@ -208,7 +190,7 @@ fn byte_operations_use_byte_width_flags() {
 
 #[test]
 fn data_is_little_endian_and_direct_memory_uses_ds() {
-    let session = halted("value: DW 1234h\nMOV AX, [value]\nHLT");
+    let session = halted_session("value: DW 1234h\nMOV AX, [value]\nHLT");
     assert_eq!(session.registers().ax, 0x1234);
     assert_eq!(session.memory().read_byte(0, 0), 0x34);
     assert_eq!(session.memory().read_byte(0, 1), 0x12);
@@ -216,7 +198,7 @@ fn data_is_little_endian_and_direct_memory_uses_ds() {
 
 #[test]
 fn reserved_data_is_zero_filled() {
-    let session = halted("value: DB 1, ?, 2\nHLT");
+    let session = halted_session("value: DB 1, ?, 2\nHLT");
     assert_eq!(session.memory().read_byte(0, 0), 1);
     assert_eq!(session.memory().read_byte(0, 1), 0);
     assert_eq!(session.memory().read_byte(0, 2), 2);
@@ -225,7 +207,7 @@ fn reserved_data_is_zero_filled() {
 
 #[test]
 fn bp_relative_memory_defaults_to_ss() {
-    let session = halted("MOV BP, 10h\nMOV WORD PTR [BP+2], 1234h\nMOV AX, [BP+2]\nHLT");
+    let session = halted_session("MOV BP, 10h\nMOV WORD PTR [BP+2], 1234h\nMOV AX, [BP+2]\nHLT");
     assert_eq!(session.registers().ax, 0x1234);
     assert_eq!(session.memory().read_byte(0, 0x12), 0x34);
     assert_eq!(session.memory().read_byte(0, 0x13), 0x12);
@@ -233,28 +215,28 @@ fn bp_relative_memory_defaults_to_ss() {
 
 #[test]
 fn base_plus_index_addresses_work() {
-    let session = halted("MOV BX, 10h\nMOV SI, 2\nMOV BYTE PTR [BX+SI], 7\nMOV AL, [BX+SI]\nHLT");
+    let session = halted_session("MOV BX, 10h\nMOV SI, 2\nMOV BYTE PTR [BX+SI], 7\nMOV AL, [BX+SI]\nHLT");
     assert_eq!(session.registers().ax, 7);
     assert_eq!(session.memory().read_byte(0, 0x12), 7);
 }
 
 #[test]
 fn word_access_wraps_the_offset() {
-    let session = halted("MOV WORD PTR [0FFFFh], 1234h\nHLT");
+    let session = halted_session("MOV WORD PTR [0FFFFh], 1234h\nHLT");
     assert_eq!(session.memory().read_physical_byte(0xFFFF), 0x34);
     assert_eq!(session.memory().read_physical_byte(0x0000), 0x12);
 }
 
 #[test]
 fn physical_addresses_wrap_at_one_megabyte() {
-    let session = halted("MOV AX, 0FFFFh\nMOV DS, AX\nMOV BYTE PTR [20h], 7\nHLT");
+    let session = halted_session("MOV AX, 0FFFFh\nMOV DS, AX\nMOV BYTE PTR [20h], 7\nHLT");
     assert_eq!(session.memory().read_physical_byte(0x10), 7);
     assert_eq!(session.memory().read_physical_byte(0x20), 0);
 }
 
 #[test]
 fn direct_jump_skips_fall_through_code() {
-    let session = halted("JMP target\nMOV AX, 1\ntarget: MOV AX, 2\nHLT");
+    let session = halted_session("JMP target\nMOV AX, 1\ntarget: MOV AX, 2\nHLT");
     assert_eq!(session.registers().ax, 2);
 }
 
@@ -316,10 +298,10 @@ fn conditional_jump_conditions_are_exact() {
 
 #[test]
 fn jcxz_branches_only_when_cx_is_zero() {
-    let zero = halted("MOV CX, 0\nJCXZ target\nMOV AX, 1\nHLT\ntarget: MOV AX, 2\nHLT");
+    let zero = halted_session("MOV CX, 0\nJCXZ target\nMOV AX, 1\nHLT\ntarget: MOV AX, 2\nHLT");
     assert_eq!(zero.registers().ax, 2);
 
-    let non_zero = halted("MOV CX, 1\nJCXZ target\nMOV AX, 1\nHLT\ntarget: MOV AX, 2\nHLT");
+    let non_zero = halted_session("MOV CX, 1\nJCXZ target\nMOV AX, 1\nHLT\ntarget: MOV AX, 2\nHLT");
     assert_eq!(non_zero.registers().ax, 1);
 }
 
@@ -337,15 +319,15 @@ fn loop_counts_down_without_changing_flags() {
 
 #[test]
 fn loope_and_loopne_have_their_documented_zero_flag_conditions() {
-    let loope = halted("MOV CX, 3\nMOV AX, 0\nagain: INC AX\nCMP AX, AX\nLOOPE again\nHLT");
+    let loope = halted_session("MOV CX, 3\nMOV AX, 0\nagain: INC AX\nCMP AX, AX\nLOOPE again\nHLT");
     assert_eq!(loope.registers().ax, 3);
     assert_eq!(loope.registers().cx, 0);
 
-    let loopne = halted("MOV CX, 3\nMOV AX, 0\nagain: INC AX\nLOOPNE again\nHLT");
+    let loopne = halted_session("MOV CX, 3\nMOV AX, 0\nagain: INC AX\nLOOPNE again\nHLT");
     assert_eq!(loopne.registers().ax, 3);
     assert_eq!(loopne.registers().cx, 0);
 
-    let loopz = halted("MOV CX, 1\nMOV AX, 0\nagain: CMP AX, AX\nLOOPZ again\nHLT");
+    let loopz = halted_session("MOV CX, 1\nMOV AX, 0\nagain: CMP AX, AX\nLOOPZ again\nHLT");
     assert_eq!(loopz.registers().cx, 0);
 }
 
@@ -540,4 +522,76 @@ fn malformed_constructed_addressing_faults_without_panicking() {
         Err(RuntimeFault::InvalidOperand { .. })
     ));
     assert_eq!(session.status(), ExecutionStatus::Faulted);
+}
+
+#[test]
+fn instruction_bytes_come_from_memory() {
+    // The step reports the bytes the BIU actually fetched, so the Machine
+    // panel, the Memory panel and the history all agree.
+    let mut session = start("MOV AX, 1234h\nHLT");
+    let first = session.step().unwrap();
+    assert_eq!(first.bytes, vec![0xb8, 0x34, 0x12]);
+    assert_eq!(first.instruction.size, 3);
+    assert!(!first.prefetched);
+    assert_eq!(session.memory().read_byte(0, 0), 0xb8);
+}
+
+#[test]
+fn jumping_into_the_middle_of_an_instruction_faults() {
+    // JMP 1 lands inside `MOV AX, 1234h` (B8 34 12).
+    let mut session = start("JMP 1");
+    let fault = session.step().unwrap_err();
+    assert_eq!(fault.kind(), "misaligned-instruction-pointer");
+    assert_eq!(session.status(), ExecutionStatus::Faulted);
+    assert!(fault.message().contains("inside the instruction"));
+
+    // Landing on a data declaration is reported separately.
+    let mut session = start("JMP 2\nvalue: DB 1");
+    let fault = session.step().unwrap_err();
+    assert_eq!(fault.kind(), "instruction-pointer-in-data");
+}
+
+#[test]
+fn self_modifying_code_is_fetched_not_reinterpreted() {
+    // The store rewrites the low immediate byte of `patch: MOV CL, 1`; the
+    // instruction that then executes was fetched *after* the store, so it
+    // decodes the patched byte.
+    let mut session = start("MOV BYTE PTR [patched+1], 9\npatched: MOV CL, 1\nHLT");
+    session.run(3);
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+    assert_eq!(session.registers().cx & 0xff, 9);
+    // The store is five bytes (C6 06 lo hi 09), so `patched` is at offset 5 and
+    // `MOV CL, 1` is B1 09: offset 5 holds the opcode and offset 6 the patched
+    // immediate.
+    assert_eq!(session.memory().read_byte(0, 6), 9);
+    assert_eq!(session.memory().read_byte(0, 5), 0xb1);
+}
+
+#[test]
+fn applying_edits_to_a_halted_program_still_works() {
+    // HLT leaves IP one past the last instruction; the checkpoint check must
+    // accept that, otherwise "Apply Changes & Reset" could never work.
+    let mut session = halted_session("MOV AX, 3\nADD AX, 4\nHLT");
+    assert_eq!(session.ip(), 8);
+    let edited = program("MOV AX, 3\nADD AX, 5\nHLT");
+    session.apply_program(edited, Vec::new()).unwrap();
+    // The checkpoint itself is still the halted state...
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+    session.reset();
+    assert_eq!(session.status(), ExecutionStatus::Ready);
+    session.run(10);
+    assert_eq!(session.registers().ax, 8);
+}
+
+#[test]
+fn patched_instructions_are_flagged_in_the_step_record() {
+    let mut session = start("MOV BYTE PTR [target+1], 9\ntarget: MOV CL, 1\nHLT");
+    session.run(3);
+    let patched = session
+        .history()
+        .iter()
+        .find(|record| record.instruction.mnemonic == Mnemonic::Mov && record.address == 5)
+        .expect("the patched MOV");
+    assert!(patched.prefetched);
+    assert_eq!(patched.bytes, vec![0xb1, 0x09]);
 }

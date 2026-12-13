@@ -1,4 +1,5 @@
-//! ABI v4 compatibility tests.
+//! ABI v4 compatibility tests. (ABI v1 was a probe, v2 added the session
+//! commands, v3 added checkpoints, v4 added machine-code reporting.)
 //!
 //! These exercise the exported WebAssembly-facing functions exactly the way the
 //! browser does: allocate a block, write UTF-8 source into it, call a command,
@@ -8,8 +9,9 @@ use assembly_engine::wasm::{
     engine_alloc, engine_assemble, engine_clear_session, engine_continue, engine_dealloc,
     engine_hard_step_limit, engine_history, engine_live_allocations, engine_memory_size,
     engine_read_memory, engine_reset, engine_reset_allocator, engine_run, engine_session_state,
-    engine_set_history_limit, engine_step, engine_supported_mnemonics, JSON_HEADER_BYTES,
+    engine_set_history_limit, engine_step, engine_supported_mnemonics,
 };
+use assembly_engine::wasm_helpers::read_result;
 
 /// Minimal JSON field reader, so the tests do not depend on a JSON crate.
 fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -27,18 +29,6 @@ fn number(json: &str, key: &str) -> i64 {
         .unwrap_or_else(|_| panic!("field {key} is not a number in {json}"))
 }
 
-fn read_result(pointer: *mut u8) -> String {
-    assert!(!pointer.is_null(), "engine returned a null pointer");
-    // Safety: every command returns a header followed by UTF-8 JSON.
-    unsafe {
-        let mut header = [0u8; JSON_HEADER_BYTES];
-        std::ptr::copy_nonoverlapping(pointer, header.as_mut_ptr(), JSON_HEADER_BYTES);
-        let length = u32::from_le_bytes(header) as usize;
-        let bytes = std::slice::from_raw_parts(pointer.add(JSON_HEADER_BYTES), length);
-        String::from_utf8(bytes.to_vec()).expect("payload is UTF-8")
-    }
-}
-
 /// Assemble through the real exported boundary and free the source block.
 fn assemble(source: &str) -> String {
     let bytes = source.as_bytes();
@@ -54,7 +44,7 @@ fn assemble(source: &str) -> String {
 }
 
 #[test]
-fn abi_version_is_v2() {
+fn abi_version_is_v4() {
     assert_eq!(assembly_engine::engine_abi_version(), 4);
     assert_eq!(engine_hard_step_limit(), 1_000_000);
     assert_eq!(engine_memory_size(), 0x10_0000);

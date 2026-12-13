@@ -1,0 +1,94 @@
+name: Verify
+
+# The single definition of "this change is good". Both CI (pushes and pull
+# requests) and the Pages deployment call this workflow, so the tests that gate
+# a deploy are exactly the tests that gate a merge. It is never triggered on its
+# own: `workflow_call` from ci.yml and deploy.yml is the only entry point.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Format, lint and test the engine
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          # Must match rust-toolchain.toml.
+          toolchain: '1.88.0'
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test the engine
+        run: cargo test --workspace
+
+      - name: Build the WebAssembly module
+        run: npm run build:wasm
+
+      - name: Upload the engine module
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-wasm
+          path: web/src/generated/engine.wasm
+          if-no-files-found: error
+
+  web:
+    name: Test and build the workspace
+    needs: rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install the real engine module
+        uses: actions/download-artifact@v4
+        with:
+          name: engine-wasm
+          path: web/src/generated
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Lint and check formatting
+        run: npm run lint
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Serve the production bundle
+        run: |
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
+          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-smart-compiler/
+
+      - name: Browser tests
+        run: npx playwright test
+        env:
+          CI: '1'
+          E2E_TARGET: built
+          E2E_EXTERNAL_SERVER: '1'
+
+      - name: Playwright failure report
+        if: failure()
+        run: node scripts/report-e2e.mjs

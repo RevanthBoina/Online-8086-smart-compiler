@@ -124,3 +124,44 @@ fn handles_signed_displacement_relative_targets_and_errors() {
         Err(DecodeError::InvalidEncoding { .. })
     ));
 }
+
+#[test]
+fn every_encoded_instruction_decodes_to_itself() {
+    // Encode a program, then decode it byte by byte: each decoded instruction
+    // must match the assembled one in mnemonic and length. This ties the
+    // encoder and decoder tables together without a hand-written matrix.
+    let source = "MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nSUB AX, 1\n\
+                  MOV WORD PTR [20h], AX\nMOV AL, [BX+SI+4]\nPUSH AX\nPOP BX\n\
+                  INC AX\nDEC BX\nMUL BL\nNEG AX\nSHL AX, 1\nSHR BL, CL\n\
+                  JMP 10h\nJE 10h\nCALL 10h\nRET\nHLT";
+    let program = {
+        let result = assemble(source);
+        assert!(result.succeeded(), "{:#?}", result.diagnostics);
+        result.program.unwrap()
+    };
+    let image = encode(&program).unwrap();
+    let mut offset = 0usize;
+    for instruction in &program.instructions {
+        let decoded = decode(&image.bytes[offset..], offset as u16)
+            .unwrap_or_else(|error| panic!("decode failed at {offset}: {error:?}"));
+        assert_eq!(
+            (decoded.mnemonic, decoded.length),
+            (instruction.mnemonic, instruction.size as usize),
+            "at offset {offset} ({})",
+            instruction.text
+        );
+        offset += decoded.length;
+    }
+}
+
+#[test]
+fn decoding_reports_truncation_and_invalid_opcodes() {
+    assert!(matches!(
+        decode(&[0xb8, 0x34], 0),
+        Err(DecodeError::Truncated { .. })
+    ));
+    assert!(matches!(
+        decode(&[0xd6], 0),
+        Err(DecodeError::InvalidOpcode { opcode: 0xd6 })
+    ));
+}

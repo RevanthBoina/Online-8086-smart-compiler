@@ -1,10 +1,29 @@
 {
   "name": "8086-smart-compiler",
-  "private": true,
   "version": "0.1.0",
+  "private": true,
+  "description": "Browser-only 8086 assembler, encoder and stepping simulator: Rust compiled to WebAssembly, React + Monaco workspace.",
+  "license": "Apache-2.0",
+  "author": "Boina Revanth <revanthb.7766@gmail.com>",
+  "homepage": "https://revanthboina.github.io/Online-8086-smart-compiler/compile/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RevanthBoina/Online-8086-smart-compiler.git"
+  },
+  "keywords": [
+    "8086",
+    "assembler",
+    "emulator",
+    "wasm",
+    "rust",
+    "react"
+  ],
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
+    "lint": "eslint web/src web/tests scripts && prettier --check .",
+    "lint:fix": "eslint web/src web/tests scripts --fix && prettier --write .",
+    "format": "prettier --write .",
     "build": "tsc -b && vite build && node scripts/postbuild.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "build:wasm": "node scripts/build-wasm.mjs",
@@ -19,6 +38,7 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@playwright/test": "^1.51.0",
     "@tailwindcss/vite": "^4.0.0",
     "@testing-library/jest-dom": "^6.6.3",
@@ -27,9 +47,15 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^15.15.0",
     "jsdom": "^26.0.0",
+    "prettier": "^3.10.2",
     "tailwindcss": "^4.0.0",
     "typescript": "~5.7.2",
+    "typescript-eslint": "^8.75.0",
     "vite": "^6.2.0",
     "vitest": "^3.0.8",
     "wait-on": "^8.0.5"

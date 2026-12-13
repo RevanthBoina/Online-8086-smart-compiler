@@ -13,7 +13,16 @@
  * 3. `dist/404.html` mirrors the compiler, so unknown deep links still land on
  *    a working page instead of a GitHub 404.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, relative } from 'node:path';
 
 const dist = 'dist';
@@ -45,7 +54,10 @@ if (existsSync(compileIndex)) {
   // `compile.html` is also kept as a redirect so old links keep working.
   writeFileSync(
     join(dist, 'compile.html'),
-    html.replace('</head>', '    <meta http-equiv="refresh" content="0; url=./compile/" />\n  </head>'),
+    html.replace(
+      '</head>',
+      '    <meta http-equiv="refresh" content="0; url=./compile/" />\n  </head>',
+    ),
   );
 }
 
@@ -63,15 +75,18 @@ function walk(directory) {
   return entries;
 }
 
-const htmlFiles = walk(dist).filter(file => file.endsWith('.html'));
+const htmlFiles = walk(dist).filter((file) => file.endsWith('.html'));
 for (const file of htmlFiles) {
   const html = readFileSync(file, 'utf8');
-  const references = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map(match => match[1]);
+  const references = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
   for (const reference of references) {
     if (!reference.includes('.') && !reference.startsWith(normalizedBase)) continue; // plain routes like ./compile/
-    if (reference.startsWith('data:') || reference.startsWith('http') || reference.startsWith('#')) continue;
+    if (reference.startsWith('data:') || reference.startsWith('http') || reference.startsWith('#'))
+      continue;
     if (reference.startsWith('/') && !reference.startsWith(normalizedBase)) {
-      fail(`${relative(dist, file)} references ${reference}, which is outside the base path ${normalizedBase}`);
+      fail(
+        `${relative(dist, file)} references ${reference}, which is outside the base path ${normalizedBase}`,
+      );
       continue;
     }
     const local = reference.startsWith(normalizedBase)
@@ -84,22 +99,29 @@ for (const file of htmlFiles) {
   }
 }
 
-if (!existsSync(join(dist, 'engine.wasm'))) {
-  fail('dist/engine.wasm is missing — run npm run build:wasm before npm run build.');
+// The browser loads a fingerprinted copy of the exact WASM built alongside this
+// frontend. The unversioned `dist/engine.wasm` is a courtesy copy of the same
+// bytes (old links and the deployment smoke test use it), taken from the one
+// artifact on disk rather than a second build output.
+const sourceWasm = 'web/src/generated/engine.wasm';
+if (!existsSync(sourceWasm)) {
+  fail('web/src/generated/engine.wasm is missing — run npm run build:wasm before npm run build.');
+} else {
+  copyFileSync(sourceWasm, join(dist, 'engine.wasm'));
 }
 
-// The browser must load a fingerprinted copy of the exact WASM built alongside
-// this frontend. The legacy unversioned copy remains available for old clients.
 const wasm = join(dist, 'engine.wasm');
 const assetDir = join(dist, 'assets');
 const bundledEngines = existsSync(assetDir)
-  ? readdirSync(assetDir).filter(name => /^engine-[\w-]+\.wasm$/.test(name))
+  ? readdirSync(assetDir).filter((name) => /^engine-[\w-]+\.wasm$/.test(name))
   : [];
 const matchingEngine = existsSync(wasm)
-  ? bundledEngines.find(name => readFileSync(join(assetDir, name)).equals(readFileSync(wasm)))
+  ? bundledEngines.find((name) => readFileSync(join(assetDir, name)).equals(readFileSync(wasm)))
   : undefined;
 if (existsSync(wasm) && !matchingEngine) {
-  fail('the fingerprinted WASM asset is missing or does not match dist/engine.wasm. Run npm run build:wasm before building.');
+  fail(
+    'the fingerprinted WASM asset is missing or does not match dist/engine.wasm. Run npm run build:wasm before building.',
+  );
 }
 // Vite may put the engine URL in a shared JS chunk rather than the HTML entry.
 // Publish the verified fingerprint so deployment checks need not guess chunks.
@@ -116,9 +138,3 @@ if (failures.length) {
 }
 
 console.log(`postbuild: dist/compile/index.html + dist/404.html ready (base ${normalizedBase}).`);
-
-// 4. Sanity-copy the compile page for local static previews -----------------
-const previewDir = join(dist, 'compile');
-if (existsSync(previewDir) && !existsSync(join(previewDir, 'engine.wasm'))) {
-  cpSync(join(dist, 'engine.wasm'), join(previewDir, 'engine.wasm'));
-}

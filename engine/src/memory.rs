@@ -5,13 +5,12 @@
 //! 20-bit truncation: writing a word at offset `FFFFh` places its second byte
 //! at offset `0000h` of the same segment.
 //!
-//! Memory starts zeroed. Program data is copied in by [`Memory::load_program`];
-//! reserved (`?`) data bytes and all addresses outside declared data remain
-//! zero. Code is not copied into memory because the engine executes the
-//! assembled IR directly.
+//! Memory starts zeroed. The CPU loads the program's whole flat image — code
+//! *and* declared data — with [`Memory::load_encoded_image`], which is why the
+//! Memory panel, the prefetch queue and the decoder all see the same bytes.
+//! Reserved (`?`) data bytes and every address outside the image stay zero.
 
 use crate::encoder::EncodedProgram;
-use crate::instruction::{AssembledProgram, ResolvedDataValue};
 
 pub const MEMORY_SIZE: usize = 0x10_0000;
 pub const ADDRESS_MASK: u32 = 0x0F_FFFF;
@@ -89,12 +88,33 @@ impl Memory {
     }
 
     /// Load a validated flat image at its segment-relative origin without
-    /// recording setup as executed writes. The existing data-only loader remains
-    /// in use until instruction fetch is switched to the decoder.
+    /// recording setup as executed writes.
     pub fn load_encoded_image(
         &mut self,
         image: &EncodedProgram,
+    ) -> Result<(), &'static str> {
+        self.load_image_bytes(image, None)
+    }
+
+    /// Replace only the instruction bytes of a loaded program.
+    ///
+    /// This is a program-load operation, not an executed write: it is used when
+    /// edited source is re-attached to a running checkpoint, where declared
+    /// data must keep the values the program produced. Nothing is recorded in
+    /// the change log, so no history entry or memory highlight pretends the
+    /// patch was executed.
+    pub fn load_code_bytes(
+        &mut self,
+        image: &EncodedProgram,
         segment: u16,
+    ) -> Result<(), &'static str> {
+        self.load_image_bytes(image, Some(segment))
+    }
+
+    fn load_image_bytes(
+        &mut self,
+        image: &EncodedProgram,
+        segment: Option<u16>,
     ) -> Result<(), &'static str> {
         let end = usize::from(image.origin)
             .checked_add(image.bytes.len())
@@ -102,46 +122,25 @@ impl Memory {
         if end > 0x1_0000 {
             return Err("image exceeds the segment");
         }
-        for (index, byte) in image.bytes.iter().enumerate() {
-            let offset = usize::from(image.origin) + index;
-            self.write_raw(Self::physical(segment, offset as u16), *byte);
-        }
-        self.changes.clear();
-        Ok(())
-    }
-
-    /// Copy declared data into memory without recording it as an execution
-    /// change. All other bytes keep their initial zero value.
-    pub fn load_program(&mut self, program: &AssembledProgram) {
-        let base = program.origin as u32;
-        for declaration in &program.data {
-            let mut address = base.wrapping_add(declaration.address as u32);
-            for value in &declaration.values {
-                match value {
-                    ResolvedDataValue::Byte(byte) => {
-                        self.write_raw(address, *byte);
-                        address = address.wrapping_add(1);
-                    }
-                    ResolvedDataValue::Word(word) => {
-                        let [low, high] = word.to_le_bytes();
-                        self.write_raw(address, low);
-                        self.write_raw(address.wrapping_add(1), high);
-                        address = address.wrapping_add(2);
-                    }
-                    ResolvedDataValue::Bytes(bytes) => {
-                        for byte in bytes {
-                            self.write_raw(address, *byte);
-                            address = address.wrapping_add(1);
-                        }
-                    }
-                    ResolvedDataValue::Uninitialized(count) => {
-                        address = address.wrapping_add(*count);
+        match segment {
+            Some(segment) => {
+                for instruction in &image.instructions {
+                    let start = usize::from(instruction.address);
+                    for (index, byte) in instruction.bytes.iter().enumerate() {
+                        let offset = (start + index) as u16;
+                        self.write_raw(Self::physical(segment, offset), *byte);
                     }
                 }
             }
+            None => {
+                for (index, byte) in image.bytes.iter().enumerate() {
+                    let offset = usize::from(image.origin) + index;
+                    self.write_raw(Self::physical(0, offset as u16), *byte);
+                }
+            }
         }
-        // Data loading is program setup, not an executed instruction.
         self.changes.clear();
+        Ok(())
     }
 
     fn write_raw(&mut self, address: u32, value: u8) {

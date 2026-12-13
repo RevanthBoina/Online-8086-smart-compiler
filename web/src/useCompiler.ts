@@ -36,20 +36,30 @@ function describeError(error: unknown): { reason: string; message: string } {
 }
 
 function initialMemoryWindow(): MemoryWindow {
-  return { address: 0, length: MEMORY_WINDOW, memorySize: 0x10_0000, bytes: new Array(MEMORY_WINDOW).fill(0) };
+  return {
+    address: 0,
+    length: MEMORY_WINDOW,
+    memorySize: 0x10_0000,
+    bytes: new Array(MEMORY_WINDOW).fill(0),
+  };
 }
 
 export function useCompiler() {
   const [connection, setConnection] = useState<EngineConnection>({ kind: 'loading' });
   const [source, setSource] = useState(
-    () => sourceFromLocation(typeof window === 'undefined' ? '' : window.location.search) ?? DEFAULT_SOURCE,
+    () =>
+      sourceFromLocation(typeof window === 'undefined' ? '' : window.location.search) ??
+      DEFAULT_SOURCE,
   );
   const [assembledSource, setAssembledSource] = useState<string | null>(null);
   const [speed, setSpeedState] = useState<number>(25);
   const speedRef = useRef(25);
   const dirtyRef = useRef(false);
-  const setSpeed = useCallback((value: number) => { speedRef.current = value; setSpeedState(value); }, []);
-  const [fileName] = useState('main.asm');
+  const setSpeed = useCallback((value: number) => {
+    speedRef.current = value;
+    setSpeedState(value);
+  }, []);
+
   const [report, setReport] = useState<AssemblyReport | null>(null);
   const [session, setSession] = useState<SessionState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +84,7 @@ export function useCompiler() {
   useEffect(() => {
     let active = true;
     loadEngine()
-      .then(engine => {
+      .then((engine) => {
         if (!active) {
           engine.dispose();
           return;
@@ -85,9 +95,12 @@ export function useCompiler() {
       .catch((failure: unknown) => {
         if (active) setConnection({ kind: 'error', ...describeError(failure) });
       });
+    // `generation` is deliberately mutated, not read as a dependency: bumping it
+    // invalidates any batch that is still scheduled from this mount.
+    const generationRef = generation;
     return () => {
       active = false;
-      generation.current++;
+      generationRef.current++;
       if (timerRef.current !== null) clearTimeout(timerRef.current);
       const engine = engineRef.current;
       engineRef.current = null;
@@ -108,11 +121,25 @@ export function useCompiler() {
         setError(describeError(failure).message);
       }
       if (changes.length) {
-        setChangedAddresses(changes.map(change => change.address));
+        setChangedAddresses(changes.map((change) => change.address));
       }
     },
     [],
   );
+
+  /**
+   * True when the program has run to a normal end and its `IP` is past the last
+   * instruction, so there is no checkpoint to continue from. A fault is *not*
+   * one of these: the faulting instruction is still a valid boundary and can be
+   * edited and re-run.
+   */
+  function isAtEnd(session: SessionState | null): boolean {
+    return (
+      session?.status === 'halted' ||
+      session?.status === 'terminated' ||
+      session?.status === 'step-limit-reached'
+    );
+  }
 
   /** Pull the bounded history buffer after anything that can execute. */
   const syncHistory = useCallback((expected: number) => {
@@ -132,7 +159,11 @@ export function useCompiler() {
   const applySession = useCallback(
     (next: SessionState) => {
       setSession(next);
-      setHighlightAddress(next.lastStep && !dirtyRef.current && next.lastStep.revision === next.revision ? next.lastStep.line : null);
+      setHighlightAddress(
+        next.lastStep && !dirtyRef.current && next.lastStep.revision === next.revision
+          ? next.lastStep.line
+          : null,
+      );
       refreshMemory(memoryAddress, next.lastStep?.memoryChanges ?? []);
       syncHistory(next.historyLength);
     },
@@ -140,20 +171,23 @@ export function useCompiler() {
   );
 
   /** Ask the session to retain a different number of step records. */
-  const setHistoryLimit = useCallback((limit: number) => {
-    setHistoryLimitState(limit);
-    const active = engineRef.current;
-    if (!active) return;
-    try {
-      const next = active.setHistoryLimit(limit);
-      if (typeof next.historyLimit === 'number') {
-        setSession(next);
-        syncHistory(next.historyLength);
+  const setHistoryLimit = useCallback(
+    (limit: number) => {
+      setHistoryLimitState(limit);
+      const active = engineRef.current;
+      if (!active) return;
+      try {
+        const next = active.setHistoryLimit(limit);
+        if (typeof next.historyLimit === 'number') {
+          setSession(next);
+          syncHistory(next.historyLength);
+        }
+      } catch (failure) {
+        setError(describeError(failure).message);
       }
-    } catch (failure) {
-      setError(describeError(failure).message);
-    }
-  }, [syncHistory]);
+    },
+    [syncHistory],
+  );
 
   const assemble = useCallback(() => {
     cancelRun();
@@ -198,35 +232,40 @@ export function useCompiler() {
     }
   }, [applySession, dirty, session?.resumable]);
 
-  const startBatches = useCallback((active: Engine) => {
-    const token = ++generation.current;
-    setRunning(true);
-    setError(null);
-    const schedule = () => {
-      const rate = speedRef.current;
-      const count = Math.max(1, Math.floor(rate / 10));
-      timerRef.current = setTimeout(() => batch(count), count * 1000 / rate);
-    };
-    const batch = (count: number) => {
-      if (token !== generation.current || engineRef.current !== active) return;
-      try {
-        const next = active.run(count);
-        applySession(next);
-        if (next.resumable) schedule();
-        else { timerRef.current = null; setRunning(false); }
-      } catch (failure) {
-        setError(describeError(failure).message);
-        setRunning(false);
-      }
-    };
-    schedule();
-  }, [applySession]);
+  const startBatches = useCallback(
+    (active: Engine) => {
+      const token = ++generation.current;
+      setRunning(true);
+      setError(null);
+      const schedule = () => {
+        const rate = speedRef.current;
+        const count = Math.max(1, Math.floor(rate / 10));
+        timerRef.current = setTimeout(() => batch(count), (count * 1000) / rate);
+      };
+      const batch = (count: number) => {
+        if (token !== generation.current || engineRef.current !== active) return;
+        try {
+          const next = active.run(count);
+          applySession(next);
+          if (next.resumable) schedule();
+          else {
+            timerRef.current = null;
+            setRunning(false);
+          }
+        } catch (failure) {
+          setError(describeError(failure).message);
+          setRunning(false);
+        }
+      };
+      schedule();
+    },
+    [applySession],
+  );
   const run = useCallback(() => {
     const active = engineRef.current;
     if (!active || !session?.resumable || running || dirty) return;
     startBatches(active);
   }, [dirty, running, session?.resumable, startBatches]);
-  const continueRunning = run;
   const pause = cancelRun;
 
   const stepBack = useCallback(() => {
@@ -238,15 +277,18 @@ export function useCompiler() {
       const next = active.stepBack();
       applySession(next);
       refreshMemory(memoryAddress, changes);
-      setChangedAddresses(changes.map(change => change.address));
+      setChangedAddresses(changes.map((change) => change.address));
       setError(null);
-    } catch (failure) { setError(describeError(failure).message); }
+    } catch (failure) {
+      setError(describeError(failure).message);
+    }
   }, [applySession, cancelRun, history, memoryAddress, refreshMemory, session?.historyLength]);
 
   const applyChanges = useCallback(() => {
     cancelRun();
     const active = engineRef.current;
     if (!active || !session || !dirty) return;
+    const atEnd = isAtEnd(session);
     setError(null);
     try {
       const result = active.applySource(source);
@@ -258,9 +300,16 @@ export function useCompiler() {
       setAssembledSource(source);
       dirtyRef.current = false;
       setHighlightAddress(null);
-      applySession(active.sessionState());
-      startBatches(active);
-    } catch (failure) { setError(describeError(failure).message); }
+      const state = active.sessionState();
+      applySession(state);
+      // A halted or terminated program has no checkpoint to continue from
+      // (IP is past the last instruction), so the edited code is loaded and
+      // the session restarts from its entry point.
+      if (atEnd) applySession(active.reset());
+      else if (state.resumable) startBatches(active);
+    } catch (failure) {
+      setError(describeError(failure).message);
+    }
   }, [applySession, cancelRun, dirty, session, source, startBatches]);
 
   const reset = useCallback(() => {
@@ -281,21 +330,24 @@ export function useCompiler() {
     }
   }, [applySession, cancelRun]);
 
-  const loadSource = useCallback((next: string) => {
-    cancelRun();
-    setSource(next);
-    dirtyRef.current = assembledSource !== null && next !== assembledSource;
-    setReport(null);
-    setError(null);
-    setHighlightAddress(null);
-  }, [assembledSource, cancelRun]);
+  const loadSource = useCallback(
+    (next: string) => {
+      cancelRun();
+      setSource(next);
+      dirtyRef.current = assembledSource !== null && next !== assembledSource;
+      setReport(null);
+      setError(null);
+      setHighlightAddress(null);
+    },
+    [assembledSource, cancelRun],
+  );
 
   const goToMemory = useCallback(
     (address: number) => {
       const clamped = Math.max(0, Math.min(address, 0x0f_ffff));
       const aligned = Math.max(0, Math.min(clamped - (clamped % 16), 0x10_0000 - MEMORY_WINDOW));
       setMemoryAddress(aligned);
-      setChangedAddresses(previous => previous);
+      setChangedAddresses((previous) => previous);
       refreshMemory(aligned);
     },
     [refreshMemory],
@@ -313,18 +365,21 @@ export function useCompiler() {
   const canAssemble = Boolean(engine) && !busy;
   const canStep = Boolean(session?.resumable) && !busy && !running && !dirty;
   const canRun = canStep;
-  const canContinue = canStep;
   const canReset = Boolean(session) && !busy;
 
   return {
     connection,
     engine,
     source,
-    dirty, speed, setSpeed, stepBack, applyChanges,
+    dirty,
+    speed,
+    setSpeed,
+    stepBack,
+    applyChanges,
     canStepBack: Boolean(session?.historyLength) && !busy && !running,
     canApply: Boolean(session) && dirty && !busy && !running,
+    applyLabel: isAtEnd(session) ? 'Apply Changes & Reset' : 'Apply Changes & Continue',
     setSource: loadSource,
-    fileName,
     report,
     diagnostics,
     session,
@@ -343,14 +398,12 @@ export function useCompiler() {
     assemble,
     step,
     run,
-    continueRunning,
     reset,
     goToMemory,
     pageMemory,
     canAssemble,
     canStep,
     canRun,
-    canContinue,
     canReset,
   };
 }

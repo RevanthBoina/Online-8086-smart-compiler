@@ -3,9 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
 vi.mock('@monaco-editor/react', () => ({ default: () => <div>Editor mock</div> }));
-vi.mock('./engine', () => ({ loadEngine: () => new Promise(() => {}), EngineError: class extends Error {} }));
+vi.mock('./engine', () => ({
+  loadEngine: () => new Promise(() => {}),
+  EngineError: class extends Error {},
+}));
 
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
 
 describe('focused workspace', () => {
   it('opens the CPU inspector by default and can close and reopen it', () => {

@@ -103,6 +103,10 @@ pub struct StepRecord {
     pub source_revision: u64,
     pub bytes: Vec<u8>,
     pub pipeline_before: Pipeline,
+    /// True when the instruction decoded from the fetched bytes differs from
+    /// the one the assembler laid out at this address, i.e. earlier code wrote
+    /// over its own machine code and this step executed the patched bytes.
+    pub prefetched: bool,
 }
 
 /// Registers whose value differs between two snapshots.
@@ -194,9 +198,28 @@ impl ExecutionSession {
     }
 
     /// Create a session that retains at most `history_limit` step records.
+    ///
+    /// # Panics
+    /// Panics only when a program that assembled without diagnostics cannot be
+    /// encoded, which is an internal invariant. Use
+    /// [`ExecutionSession::try_new`] to receive that as an error instead.
     pub fn with_history_limit(program: AssembledProgram, history_limit: usize) -> Self {
-        Self {
-            cpu: Cpu::new(program),
+        Self::try_with_history_limit(program, history_limit)
+            .expect("an assembled program must produce a machine image")
+    }
+
+    /// Fallible constructor: reports an encoding failure instead of panicking.
+    pub fn try_new(program: AssembledProgram) -> Result<Self, String> {
+        Self::try_with_history_limit(program, DEFAULT_HISTORY_LIMIT)
+    }
+
+    pub fn try_with_history_limit(
+        program: AssembledProgram,
+        history_limit: usize,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            cpu: Cpu::try_new(program)
+                .map_err(|error| format!("cannot encode the program: {}", error.message))?,
             status: ExecutionStatus::Ready,
             fault: None,
             history: VecDeque::new(),
@@ -204,13 +227,18 @@ impl ExecutionSession {
             dropped_history: 0,
             symbols: Vec::new(),
             revision: 0,
-        }
+        })
     }
 
     pub fn with_symbols(program: AssembledProgram, symbols: Vec<SymbolInfo>) -> Self {
         let mut session = Self::new(program);
-        session.symbols = symbols;
+        session.set_symbols(symbols);
         session
+    }
+
+    /// Replace the symbol table used by the checkpoint compatibility check.
+    pub fn set_symbols(&mut self, symbols: Vec<SymbolInfo>) {
+        self.symbols = symbols;
     }
 
     pub fn revision(&self) -> u64 {
@@ -251,12 +279,24 @@ impl ExecutionSession {
                 "Instruction boundaries changed; preserve instruction sizes and addresses".into(),
             );
         }
-        if !program
+        // A finished program leaves IP one byte past the last instruction (HLT
+        // advances IP before it halts), so the boundary check must also accept
+        // "just past the end of code": editing a halted program and applying it
+        // keeps the checkpoint valid and lets the user reset into the change.
+        let ip = self.cpu.ip;
+        let inside_code = program
             .instructions
             .iter()
-            .any(|instruction| instruction.address == self.cpu.ip)
-        {
-            return Err("Current IP is not an instruction boundary in the new program".into());
+            .any(|instruction| instruction.address == ip);
+        let after_code = program
+            .instructions
+            .iter()
+            .max_by_key(|instruction| instruction.address)
+            .is_some_and(|last| ip == last.address.wrapping_add(last.size as u16));
+        if !inside_code && !after_code {
+            return Err(format!(
+                "Current IP {ip:04X}h is not an instruction boundary in the new program"
+            ));
         }
         if old.data.len() != program.data.len()
             || old.data.iter().zip(&program.data).any(|(a, b)| {
@@ -279,7 +319,9 @@ impl ExecutionSession {
         if signature(&self.symbols) != signature(&symbols) {
             return Err("Symbol names, addresses or sizes changed".into());
         }
-        self.cpu.replace_program(program)?;
+        self.cpu
+            .replace_program(program)
+            .map_err(|error| format!("cannot encode the edited program: {}", error.message))?;
         self.symbols = symbols;
         self.revision += 1;
         self.fault = None;

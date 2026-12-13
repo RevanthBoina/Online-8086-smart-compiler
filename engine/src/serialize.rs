@@ -7,7 +7,7 @@
 //! All numbers are emitted as numbers. The UI formats them; nothing here
 //! assumes hexadecimal formatting.
 
-use crate::assembler::{AssemblyResult, ORIGIN};
+use crate::assembler::AssemblyResult;
 use crate::diagnostics::Diagnostic;
 use crate::execution::{ExecutionSession, ExecutionStatus, StepRecord};
 use crate::faults::{FaultLocation, RuntimeFault};
@@ -211,6 +211,8 @@ pub fn step_json(record: &StepRecord) -> String {
     json.key("revision").number(record.source_revision).raw(",");
     json.key("text").string(&record.instruction.text).raw(",");
     json.key("size").number(record.instruction.size).raw(",");
+    json.key("bytes").raw("[").raw(&byte_list(&record.bytes)).raw("],");
+    json.key("prefetched").boolean(record.prefetched).raw(",");
     json.key("line")
         .number(record.instruction.span.line)
         .raw(",");
@@ -262,16 +264,27 @@ pub fn step_json(record: &StepRecord) -> String {
     json.finish()
 }
 
-/// Serialise a source span.
-pub fn location_json(line: u32, column: u32, length: u32) -> String {
-    let mut json = JsonWriter::with_capacity(64);
-    json.raw("{");
-    json.key("line").number(line).raw(",");
-    json.key("column").number(column).raw(",");
-    json.key("length").number(length);
-    json.raw("}");
-    json.finish()
+/// Comma-separated decimal bytes, e.g. `184,52,18`.
+fn byte_list(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|byte| byte.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
 }
+
+/// Human-readable statement of the one way this CPU is not a real 8086.
+///
+/// The interpreter executes the instruction that was decoded when the step
+/// began, so a write to the bytes of a *later* instruction takes effect on the
+/// next fetch, exactly like a real 8086 prefetch queue. A write to the bytes of
+/// the instruction being fetched can therefore change a future run of that
+/// instruction but never the one in flight.
+pub const FETCH_MODEL: &str = concat!(
+    "The instruction is fetched through the 8086 prefetch queue and executed from the fetched ",
+    "bytes. A write to code bytes by the instruction in flight takes effect on a later fetch, ",
+    "never on the instruction that performed the write."
+);
 
 /// Serialise the full state of a session. Bounded by construction: only the
 /// retained history window is emitted.
@@ -281,6 +294,7 @@ pub fn session_json(session: &ExecutionSession) -> String {
     json.key("status")
         .string(session.status().as_str())
         .raw(",");
+    json.key("fetchModel").string(FETCH_MODEL).raw(",");
     json.key("revision").number(session.revision()).raw(",");
     json.key("ip").number(session.ip()).raw(",");
     json.key("stepCount").number(session.step_count()).raw(",");
@@ -478,62 +492,16 @@ fn code_size(program: &AssembledProgram) -> u32 {
 }
 
 /// Mnemonics the interpreter can execute today, for the UI's guidance panel.
+///
+/// Derived from [`crate::instruction::ALL_MNEMONICS`] rather than hand-written,
+/// so the list cannot drift from the enum. Every mnemonic is executed; forms
+/// such as `POP CS` are rejected at run time by the instruction itself and are
+/// not separate mnemonics.
 pub fn supported_mnemonics() -> Vec<&'static str> {
-    const SUPPORTED: &[Mnemonic] = &[
-        Mnemonic::Shl,
-        Mnemonic::Shr,
-        Mnemonic::Sar,
-        Mnemonic::Rol,
-        Mnemonic::Ror,
-        Mnemonic::Rcl,
-        Mnemonic::Rcr,
-        Mnemonic::Mul,
-        Mnemonic::Imul,
-        Mnemonic::Div,
-        Mnemonic::Idiv,
-        Mnemonic::Push,
-        Mnemonic::Pop,
-        Mnemonic::Call,
-        Mnemonic::Ret,
-        Mnemonic::Int,
-        Mnemonic::Jns,
-        Mnemonic::Jcxz,
-        Mnemonic::Loop,
-        Mnemonic::Loope,
-        Mnemonic::Loopne,
-        Mnemonic::Mov,
-        Mnemonic::Add,
-        Mnemonic::Adc,
-        Mnemonic::Sub,
-        Mnemonic::Sbb,
-        Mnemonic::Cmp,
-        Mnemonic::And,
-        Mnemonic::Or,
-        Mnemonic::Xor,
-        Mnemonic::Inc,
-        Mnemonic::Dec,
-        Mnemonic::Neg,
-        Mnemonic::Not,
-        Mnemonic::Nop,
-        Mnemonic::Hlt,
-        Mnemonic::Jmp,
-        Mnemonic::Je,
-        Mnemonic::Jne,
-        Mnemonic::Ja,
-        Mnemonic::Jbe,
-        Mnemonic::Jc,
-        Mnemonic::Jnc,
-        Mnemonic::Jg,
-        Mnemonic::Jge,
-        Mnemonic::Jl,
-        Mnemonic::Jle,
-        Mnemonic::Jp,
-        Mnemonic::Jnp,
-        Mnemonic::Jo,
-        Mnemonic::Jno,
-        Mnemonic::Js,
-    ];
-    SUPPORTED.iter().map(|mnemonic| mnemonic.as_str()).collect()
+    crate::instruction::ALL_MNEMONICS
+        .iter()
+        .map(|mnemonic| mnemonic.as_str())
+        .collect()
 }
 
 /// Read a bounded window of memory as `[address, byte]` pairs.
@@ -560,19 +528,6 @@ pub fn memory_window_json(memory: &crate::memory::Memory, address: u32, length: 
     json.raw("}");
     json.finish()
 }
-
-/// The 8086 register order used by the UI.
-pub const REGISTER_ORDER: [&str; 12] = [
-    "ax", "bx", "cx", "dx", "si", "di", "bp", "sp", "cs", "ds", "es", "ss",
-];
-
-/// Address of the first instruction, or the origin when there is none.
-pub fn entry_of(program: &AssembledProgram) -> u16 {
-    program.entry
-}
-
-/// Origin constant re-exported so the UI can label address zero.
-pub const MEMORY_ORIGIN: u16 = ORIGIN;
 
 /// Encode results use hexadecimal strings to keep the JSON payload compact.
 pub fn encoding_json(result: &crate::encoder::EncodedProgram) -> String {

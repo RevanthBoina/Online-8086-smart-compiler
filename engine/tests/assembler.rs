@@ -1,18 +1,11 @@
+mod support;
+
 use assembly_engine::assembler::assemble;
 use assembly_engine::diagnostics::codes;
 use assembly_engine::instruction::{
     DataDirective, Mnemonic, Register, ResolvedDataValue, ResolvedOperand, Size, SymbolKind,
 };
-
-fn program(source: &str) -> assembly_engine::instruction::AssembledProgram {
-    let result = assemble(source);
-    assert!(
-        result.succeeded(),
-        "expected successful assembly, diagnostics: {:#?}",
-        result.diagnostics
-    );
-    result.program.expect("program")
-}
+use support::program;
 
 fn assert_has_code(source: &str, code: &'static str) {
     let result = assemble(source);
@@ -296,7 +289,7 @@ fn multiple_instructions_and_mixed_case_mnemonics() {
 }
 
 #[test]
-fn program_a_arithmetic() {
+fn arithmetic_program_lays_out_full_width_immediates() {
     let source = "MOV AX, 1234h\nMOV BX, 0002h\nADD AX, BX\nSUB AX, 0001h\nHLT";
     let assembled = program(source);
     assert_eq!(assembled.instructions.len(), 5);
@@ -315,7 +308,7 @@ fn program_a_arithmetic() {
 }
 
 #[test]
-fn program_b_data_declarations() {
+fn data_declarations_program_assigns_symbol_addresses() {
     let source =
         "A1: DB 10\nA2: DB 20\nA3: DW 1000\n\nstart:\nMOV SI, OFFSET A1\nMOV AX, 1234h\nHLT";
     let result = assemble(source);
@@ -344,7 +337,7 @@ fn program_b_data_declarations() {
 }
 
 #[test]
-fn program_c_labels_and_loops() {
+fn labels_and_loops_program_records_the_loop_target() {
     let source = "MOV CX, 5\nMOV AX, 0\n\nL1:\nINC AX\nLOOP L1\n\nHLT";
     let assembled = program(source);
     assert_eq!(assembled.instructions.len(), 5);
@@ -460,7 +453,6 @@ fn positive_limitations_are_reported_explicitly() {
     assert_has_code("FOOBAR AX", codes::UNKNOWN_INSTRUCTION);
     assert_has_code("COUNT EQU 5", codes::UNSUPPORTED_DIRECTIVE);
     assert_has_code("value DB 10", codes::INVALID_LABEL);
-    assert_has_code("SHL AX, 2", codes::UNSUPPORTED_FORM);
     assert_has_code("SHL AX, OFFSET done", codes::UNSUPPORTED_FORM);
     assert_has_code("CLC", codes::UNSUPPORTED_INSTRUCTION);
     assert_has_code("XCHG AX, BX", codes::UNSUPPORTED_INSTRUCTION);
@@ -738,4 +730,128 @@ fn resolved_memory_preserves_layout_displacement_width() {
         })
         .collect();
     assert_eq!(widths, [0, 1, 1, 2, 2, 2]);
+}
+
+#[test]
+fn colonless_labels_are_reported_once_and_the_program_still_lays_out() {
+    // The README's own data example used to be written without colons.
+    let result = assemble("count DB 10\nvalues DW 1000, -2, ?\nmsg DB 'Hi', 13, 10, 0");
+    assert!(!result.succeeded());
+    let label_errors: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == codes::INVALID_LABEL)
+        .collect();
+    assert_eq!(label_errors.len(), 3, "{:#?}", result.diagnostics);
+    // Recovery kept the labels and the declarations, so only the colons are
+    // missing: the rest of the source is not reported as broken.
+    let names: Vec<_> = result.symbols.iter().map(|symbol| &symbol.name).collect();
+    assert_eq!(names, ["count", "values", "msg"]);
+
+    let assembled = program("count: DB 10\nvalues: DW 1000, -2, ?\nmsg: DB 'Hi', 13, 10, 0");
+    assert_eq!(assembled.data.len(), 3);
+    assert_eq!(assembled.data[0].size, 1);
+    assert_eq!(assembled.data[1].size, 6);
+    assert_eq!(assembled.data[2].size, 5);
+}
+
+#[test]
+fn segment_to_segment_mov_points_at_the_real_idiom() {
+    // There is no 8086 encoding for MOV Sreg, Sreg; 8E/8C take an r/m16.
+    for source in ["MOV DS, CS", "MOV ES, CS", "MOV DS, ES"] {
+        let result = assemble(source);
+        assert!(!result.succeeded(), "{source} must be rejected");
+        let diagnostic = &result.diagnostics[0];
+        assert_eq!(diagnostic.code, codes::OPERAND_TYPE);
+        assert!(
+            diagnostic.message.contains("MOV AX, CS"),
+            "{}",
+            diagnostic.message
+        );
+    }
+    // The sequences the diagnostic recommends really assemble.
+    assert!(assemble("MOV AX, CS\nMOV DS, AX").succeeded());
+    assert!(assemble("PUSH CS\nPOP DS").succeeded());
+}
+
+#[test]
+fn negative_absolute_jump_targets_are_range_errors_not_wrapped_addresses() {
+    for source in ["JMP -1", "CALL -5", "JE -1", "JMP 70000"] {
+        let result = assemble(source);
+        assert!(!result.succeeded(), "{source} must be rejected");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == codes::IMMEDIATE_RANGE),
+            "{source}: {:#?}",
+            result.diagnostics
+        );
+    }
+    assert!(assemble("JMP 0FFFFh").succeeded());
+    assert!(assemble("here: JMP here").succeeded());
+}
+
+#[test]
+fn based_displacements_accept_the_same_16_bit_range_as_a_direct_address() {
+    assert!(assemble("MOV AX, [0FFFFh]").succeeded());
+    assert!(assemble("MOV AX, [BX+0FFFFh]").succeeded());
+    assert!(assemble("MOV AX, [BP-1]").succeeded());
+    assert_has_code("MOV AX, [BX+70000]", codes::IMMEDIATE_RANGE);
+    assert_has_code("MOV AX, [-32769]", codes::IMMEDIATE_RANGE);
+}
+
+#[test]
+fn post_8086_mnemonics_are_unknown_rather_than_pending() {
+    // PUSHA/ENTER/BOUND/ARPL do not exist on the 8086, so they are not
+    // "not supported yet" the way an unimplemented 8086 instruction is.
+    for source in ["PUSHA", "ENTER 8, 0", "BOUND AX, [BX]", "ARPL AX, BX"] {
+        assert_has_code(source, codes::UNKNOWN_INSTRUCTION);
+    }
+    for source in ["XCHG AX, BX", "TEST AX, BX", "LEA AX, [BX]"] {
+        assert_has_code(source, codes::UNSUPPORTED_INSTRUCTION);
+    }
+}
+
+#[test]
+fn brackets_stay_balanced_across_a_line_break() {
+    // A separator lets the operand continue on the next line...
+    let assembled = program("MOV AX, [BX +\nSI]\nMOV BX, [SI +\n 4]");
+    assert_eq!(assembled.instructions.len(), 2);
+    let ResolvedOperand::Memory { base, index, .. } = &assembled.instructions[0].operands[1] else {
+        panic!("expected memory");
+    };
+    assert_eq!((*base, *index), (Some(Register::Bx), Some(Register::Si)));
+    // ...but an unclosed bracket without one is still an error.
+    assert_has_code("MOV AX, [BX", codes::EXPECTED_BRACKET);
+    assert_has_code("MOV AX, [BX SI]", codes::EXPECTED_BRACKET);
+}
+
+#[test]
+fn segment_override_is_reported_once_by_the_shared_helper() {
+    for source in [
+        "MOV AX, ES:[BX]",
+        "MOV AX, [ES:BX]",
+        "MOV WORD PTR ES:[BX], 1",
+        "MOV AX, DS:value\nvalue: DB 1",
+    ] {
+        let result = assemble(source);
+        let overrides: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.message.contains("segment override"))
+            .collect();
+        assert_eq!(overrides.len(), 1, "{source}: {:#?}", result.diagnostics);
+    }
+}
+
+#[test]
+fn directive_example_from_the_readme_assembles() {
+    let result = assemble(
+        "count: DB 10\nvalues: DW 1000, -2, ?\nmsg: DB 'Hi', 13, 10, 0\nptr: DW OFFSET msg\nMOV AX, 1",
+    );
+    assert!(result.succeeded(), "{:#?}", result.diagnostics);
+    let assembled = result.program.unwrap();
+    assert_eq!(assembled.data.len(), 4);
+    assert_eq!(assembled.instructions.len(), 1);
 }

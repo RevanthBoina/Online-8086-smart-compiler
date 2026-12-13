@@ -1,9 +1,9 @@
 /**
  * The site root is only a signpost: the compiler lives at `compile/`.
  *
- * The redirect target is inlined as a literal so this file has no imports: it
- * runs on the deployed site even if a module dependency fails to load, and the
- * root page can never trap a visitor on a dead end.
+ * The URL helpers come from `src/routing` so the root redirect, the 404 page
+ * and the harness agree on the base path. The HTML also carries a meta refresh
+ * and a link, so a visitor never depends on this module loading at all.
  */
 import { compileUrl, isAssetPath, isCompilePath } from './src/routing';
 
@@ -19,7 +19,7 @@ function goToCompiler(): void {
 
 goToCompiler();
 // Run again on a bfcache restore, where the script does not re-execute.
-window.addEventListener('pageshow', event => {
+window.addEventListener('pageshow', (event) => {
   if (event.persisted) goToCompiler();
 });
 

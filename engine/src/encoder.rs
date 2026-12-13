@@ -147,7 +147,10 @@ impl Builder {
                     return Err("[BP] requires a displacement".into());
                 }
                 self.bytes.push((mode << 6) | (field << 3) | code);
-                if *displacement_bytes != 0 {
+                // `[disp16]` is mode 00 with r/m = 110, whose two bytes are the
+                // address itself; the layout always reserves them, so they are
+                // emitted whenever the operand is direct.
+                if *displacement_bytes != 0 || direct_address.is_some() {
                     self.number(
                         if direct_address.is_some() {
                             "address"

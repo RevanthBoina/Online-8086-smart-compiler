@@ -124,6 +124,18 @@ fn with_session<T>(action: impl FnOnce(&mut ExecutionSession) -> T) -> Option<T>
     SESSION.with(|session| session.borrow_mut().as_mut().map(action))
 }
 
+/// Answer a command that needs the live session.
+///
+/// Seven exports used to repeat this `match with_session(..) { Some => store,
+/// None => no_session_json }` block; they now all go through here, so the
+/// no-session contract is written once.
+fn session_result(action: impl FnOnce(&mut ExecutionSession) -> String) -> *mut u8 {
+    match with_session(action) {
+        Some(payload) => store_result(payload),
+        None => store_result(no_session_json()),
+    }
+}
+
 fn no_session_json() -> String {
     let mut json = serialize::JsonWriter::new();
     json.raw("{");
@@ -144,6 +156,32 @@ fn error_result(message: &str) -> *mut u8 {
     json.key("message").string(message);
     json.raw("}");
     store_result(json.finish())
+}
+
+/// Helpers for integration tests that drive the exported boundary directly.
+///
+/// Re-exported from one place so each suite does not re-implement the
+/// length-prefixed result protocol; they are ordinary safe wrappers over the
+/// same exports the browser calls.
+pub mod wasm_helpers {
+    pub use super::engine_alloc;
+    pub use super::engine_assemble;
+    pub use super::engine_dealloc;
+    pub use super::engine_reset_allocator;
+
+    /// Read a length-prefixed result **without** freeing it, so the caller can
+    /// still inspect the allocation, exactly like the browser does.
+    ///
+    /// # Safety
+    /// `pointer` must be a live result pointer returned by a command.
+    pub unsafe fn read_result(pointer: *mut u8) -> String {
+        assert!(!pointer.is_null(), "null result pointer");
+        let mut header = [0u8; super::JSON_HEADER_BYTES];
+        std::ptr::copy_nonoverlapping(pointer, header.as_mut_ptr(), super::JSON_HEADER_BYTES);
+        let length = u32::from_le_bytes(header) as usize;
+        let bytes = std::slice::from_raw_parts(pointer.add(super::JSON_HEADER_BYTES), length);
+        String::from_utf8(bytes.to_vec()).expect("utf-8 payload")
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -253,8 +291,16 @@ pub unsafe extern "C" fn engine_assemble(pointer: *const u8, length: usize) -> *
     let payload = serialize::assembly_json(&result);
 
     if let Some(program) = result.program.clone() {
-        let session = ExecutionSession::with_symbols(program, result.symbols.clone());
-        SESSION.with(|slot| *slot.borrow_mut() = Some(session));
+        match ExecutionSession::try_new(program) {
+            Ok(mut session) => {
+                session.set_symbols(result.symbols.clone());
+                SESSION.with(|slot| *slot.borrow_mut() = Some(session));
+            }
+            // A program that assembled cleanly but cannot be encoded is a
+            // compiler bug, not a user error; report it instead of leaving a
+            // half-built session behind.
+            Err(message) => return error_result(&message),
+        }
     }
 
     store_result(payload)
@@ -301,61 +347,44 @@ pub unsafe extern "C" fn engine_apply_source(pointer: *const u8, length: usize) 
 /// Restore the state before the latest retained successful instruction.
 #[no_mangle]
 pub extern "C" fn engine_step_back() -> *mut u8 {
-    match with_session(|session| {
+    session_result(|session| {
         session.step_back();
         serialize::session_json(session)
-    }) {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    })
 }
 
 /// Full session snapshot as JSON (status, IP, registers, flags, fault).
 #[no_mangle]
 pub extern "C" fn engine_session_state() -> *mut u8 {
-    match with_session(|session| serialize::session_json(session)) {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    session_result(serialize::session_json)
 }
 
 /// Execute one instruction and return the updated session state.
 #[no_mangle]
 pub extern "C" fn engine_step() -> *mut u8 {
-    let outcome = with_session(|session| {
+    session_result(|session| {
+        // The fault, if any, is part of the session snapshot the UI renders.
         let _ = session.step();
         serialize::session_json(session)
-    });
-    match outcome {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    })
 }
 
 /// Execute at most `steps` instructions. Leaves the session resumable.
 #[no_mangle]
 pub extern "C" fn engine_run(steps: u32) -> *mut u8 {
-    let outcome = with_session(|session| {
+    session_result(|session| {
         session.run(steps);
         serialize::session_json(session)
-    });
-    match outcome {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    })
 }
 
 /// Run until HLT, a fault or the hard limit.
 #[no_mangle]
 pub extern "C" fn engine_continue() -> *mut u8 {
-    let outcome = with_session(|session| {
+    session_result(|session| {
         session.continue_running();
         serialize::session_json(session)
-    });
-    match outcome {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    })
 }
 
 /// Restart the current program from its entry point with clean state.
@@ -364,14 +393,10 @@ pub extern "C" fn engine_continue() -> *mut u8 {
 /// has been assembled yet.
 #[no_mangle]
 pub extern "C" fn engine_reset() -> *mut u8 {
-    let outcome = with_session(|session| {
+    session_result(|session| {
         session.reset();
         serialize::session_json(session)
-    });
-    match outcome {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    })
 }
 
 /// Drop the active session entirely.
@@ -390,23 +415,16 @@ pub extern "C" fn engine_clear_session() -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn engine_set_history_limit(limit: u32) -> *mut u8 {
     let clamped = limit.clamp(1, 4096) as usize;
-    let outcome = with_session(|session| {
+    session_result(|session| {
         session.set_history_limit(clamped);
         serialize::session_json(session)
-    });
-    match outcome {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    })
 }
 
 /// Bounded history window (`historyLimit`, `droppedHistory`, `history`).
 #[no_mangle]
 pub extern "C" fn engine_history() -> *mut u8 {
-    match with_session(|session| serialize::history_json(session)) {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    session_result(serialize::history_json)
 }
 
 /// Read `length` memory bytes starting at `address`.
@@ -414,10 +432,7 @@ pub extern "C" fn engine_history() -> *mut u8 {
 /// `length` is clamped to 4096 so the UI can never ask for the whole megabyte.
 #[no_mangle]
 pub extern "C" fn engine_read_memory(address: u32, length: u32) -> *mut u8 {
-    match with_session(|session| serialize::memory_window_json(session.memory(), address, length)) {
-        Some(payload) => store_result(payload),
-        None => store_result(no_session_json()),
-    }
+    session_result(|session| serialize::memory_window_json(session.memory(), address, length))
 }
 
 /// The last malformed-call error, or `null`.
@@ -452,30 +467,55 @@ pub extern "C" fn engine_supported_mnemonics() -> *mut u8 {
     store_result(json.finish())
 }
 
+/// Assemble and encode source without changing the active execution session.
+///
+/// # Safety
+/// The pointer must describe a registered source allocation.
+#[no_mangle]
+pub unsafe extern "C" fn engine_encode(pointer: *const u8, length: usize) -> *mut u8 {
+    let Some(source) = read_source(pointer, length) else {
+        return error_result("source must be valid UTF-8 read from engine_alloc memory");
+    };
+    let assembly = assemble(&source);
+    let Some(program) = &assembly.program else {
+        let mut json = serialize::JsonWriter::new();
+        json.raw("{").key("success").boolean(false).raw(",");
+        json.key("report")
+            .raw(&serialize::assembly_json(&assembly))
+            .raw("}");
+        return store_result(json.finish());
+    };
+    match crate::encoder::encode(program) {
+        Ok(encoded) => store_result(serialize::encoding_json(&encoded)),
+        Err(error) => {
+            let mut json = serialize::JsonWriter::new();
+            json.raw("{").key("success").boolean(false).raw(",");
+            json.key("message").string(&error.message).raw(",");
+            json.key("address").number(error.address).raw(",");
+            json.key("line").number(error.span.line).raw(",");
+            json.key("column").number(error.span.column).raw(",");
+            json.key("length").number(error.span.length).raw("}");
+            store_result(json.finish())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn read_result(pointer: *mut u8) -> String {
-        assert!(!pointer.is_null(), "null result pointer");
-        // Safety: `store_result` wrote a header followed by UTF-8 payload.
-        unsafe {
-            let mut header = [0u8; JSON_HEADER_BYTES];
-            std::ptr::copy_nonoverlapping(pointer, header.as_mut_ptr(), JSON_HEADER_BYTES);
-            let length = u32::from_le_bytes(header) as usize;
-            let bytes = std::slice::from_raw_parts(pointer.add(JSON_HEADER_BYTES), length);
-            String::from_utf8(bytes.to_vec()).expect("utf-8 payload")
-        }
-    }
+    use crate::wasm_helpers::read_result;
 
     fn assemble_source(source: &str) -> String {
         let bytes = source.as_bytes();
         let pointer = engine_alloc(bytes.len());
-        // Safety: freshly allocated writable block.
-        unsafe {
+        // Safety: freshly allocated writable block; the result replaces the
+        // previous JSON buffer, so it is read and then released.
+        let json = unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
             read_result(engine_assemble(pointer, bytes.len()))
-        }
+        };
+        engine_reset_allocator();
+        json
     }
 
     #[test]
@@ -603,38 +643,5 @@ mod allocation_safety_tests {
         engine_dealloc(ptr, 8);
         engine_dealloc(ptr, 8);
         assert_eq!(engine_live_allocations(), 0);
-    }
-}
-
-/// Assemble and encode source without changing the active execution session.
-///
-/// # Safety
-/// The pointer must describe a registered source allocation.
-#[no_mangle]
-pub unsafe extern "C" fn engine_encode(pointer: *const u8, length: usize) -> *mut u8 {
-    let Some(source) = read_source(pointer, length) else {
-        return error_result("source must be valid UTF-8 read from engine_alloc memory");
-    };
-    let assembly = assemble(&source);
-    let Some(program) = &assembly.program else {
-        let mut json = serialize::JsonWriter::new();
-        json.raw("{").key("success").boolean(false).raw(",");
-        json.key("report")
-            .raw(&serialize::assembly_json(&assembly))
-            .raw("}");
-        return store_result(json.finish());
-    };
-    match crate::encoder::encode(program) {
-        Ok(encoded) => store_result(serialize::encoding_json(&encoded)),
-        Err(error) => {
-            let mut json = serialize::JsonWriter::new();
-            json.raw("{").key("success").boolean(false).raw(",");
-            json.key("message").string(&error.message).raw(",");
-            json.key("address").number(error.address).raw(",");
-            json.key("line").number(error.span.line).raw(",");
-            json.key("column").number(error.span.column).raw(",");
-            json.key("length").number(error.span.length).raw("}");
-            store_result(json.finish())
-        }
     }
 }

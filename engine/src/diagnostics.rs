@@ -15,7 +15,6 @@ pub mod codes {
 
     pub const EXPECTED_INSTRUCTION: &str = "E2001";
     pub const EXPECTED_OPERAND: &str = "E2002";
-    pub const EXPECTED_COMMA: &str = "E2003";
     pub const EXPECTED_BRACKET: &str = "E2004";
     pub const EXPECTED_PTR: &str = "E2005";
     pub const TRAILING_TOKENS: &str = "E2006";
@@ -110,15 +109,6 @@ impl Diagnostic {
     pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Error,
-            code,
-            message: message.into(),
-            span,
-        }
-    }
-
-    pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Self {
-        Self {
-            severity: Severity::Warning,
             code,
             message: message.into(),
             span,

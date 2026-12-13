@@ -4,28 +4,26 @@ import { readFile } from 'node:fs/promises';
 /**
  * Browser integration tests.
  *
- * These run in GitHub Actions against the production bundle, so they exercise
- * the GitHub Pages base path, the `/compile` entry point and the real
- * `engine.wasm` fetch. The development sandbox cannot download a browser, so
- * locally the same behaviour is covered by the Vitest suites, which load the
- * identical WASM bytes.
+ * These run against the production bundle, so they exercise the GitHub Pages
+ * base path, the `/compile` entry point and the real `engine.wasm` fetch. The
+ * Vitest suites cover the same host code against the identical WASM bytes, so
+ * a regression is caught even before Chromium is installed.
  */
 
 test.describe('compiler workspace', () => {
   test('loads the real Rust WebAssembly engine at /compile', async ({ page }) => {
     const consoleErrors: string[] = [];
     const failedRequests: string[] = [];
-    page.on('console', message => {
+    page.on('console', (message) => {
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
-    page.on('requestfailed', request => {
+    page.on('requestfailed', (request) => {
       const url = request.url();
       if (/\.(?:js|css|wasm|woff2?)(\?|$)/.test(url)) failedRequests.push(url);
     });
 
     await page.goto('./compile/');
     await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
-    await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
     await expect(page.locator('.monaco-editor')).toBeVisible();
 
@@ -36,12 +34,13 @@ test.describe('compiler workspace', () => {
   test('ignores a stale unversioned WASM asset', async ({ page }) => {
     let legacyRequested = false;
     let fingerprintedRequested = false;
-    await page.route('**/engine.wasm', async route => {
+    await page.route('**/engine.wasm', async (route) => {
       legacyRequested = true;
       await route.fulfill({ status: 200, contentType: 'application/wasm', body: 'stale engine' });
     });
-    page.on('request', request => {
-      if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url())) fingerprintedRequested = true;
+    page.on('request', (request) => {
+      if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url()))
+        fingerprintedRequested = true;
     });
     await page.goto('./compile/');
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
@@ -105,17 +104,24 @@ test.describe('compiler workspace', () => {
     await expect(page.getByTestId('control-step')).toBeDisabled();
   });
 
-  test('downloads the actual encoded image and invalidates it on source edits', async ({ page }) => {
-    const source = 'MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h';
+  test('downloads the actual encoded image and invalidates it on source edits', async ({
+    page,
+  }) => {
+    const source =
+      'MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h';
     await page.goto(`./compile/?src=${encodeURIComponent(source)}`);
     await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
     await page.getByRole('button', { name: 'Machine', exact: true }).click();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await expect(page.getByLabel('Machine code inspector')).toContainText('B8 34 12 89 C3 01 D8 F4 AB CD 34 12');
+    await expect(page.getByLabel('Machine code inspector')).toContainText(
+      'B8 34 12 89 C3 01 D8 F4 AB CD 34 12',
+    );
     const downloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download .bin' }).click();
     const download = await downloadPromise;
-    expect(Array.from(await readFile(await download.path() as string))).toEqual([0xb8,0x34,0x12,0x89,0xc3,0x01,0xd8,0xf4,0xab,0xcd,0x34,0x12]);
+    expect(Array.from(await readFile((await download.path()) as string))).toEqual([
+      0xb8, 0x34, 0x12, 0x89, 0xc3, 0x01, 0xd8, 0xf4, 0xab, 0xcd, 0x34, 0x12,
+    ]);
     await page.locator('.monaco-editor textarea').first().focus();
     await page.keyboard.press('End');
     await page.keyboard.type(' ');
@@ -178,7 +184,10 @@ test('rewinds real memory changes and changes speed while running', async ({ pag
   await page.getByTestId('control-run').click();
   await page.getByLabel('Execution speed').focus();
   await page.getByLabel('Execution speed').press('End');
-  await expect(page.getByLabel('Execution speed')).toHaveAttribute('aria-valuetext', '1000 instructions per second');
+  await expect(page.getByLabel('Execution speed')).toHaveAttribute(
+    'aria-valuetext',
+    '1000 instructions per second',
+  );
   await expect(page.getByTestId('mem-00020')).toContainText('34');
   await page.getByTestId('control-run').click();
   await expect(page.getByTestId('control-run')).toContainText('Continue');
@@ -188,7 +197,10 @@ test('opens the inspector beside the editor and provides an on-demand manual', a
   await page.goto('./compile/');
   await expect(page.getByRole('status', { name: 'Engine connection' })).toContainText('Ready');
   await expect(page.getByRole('complementary', { name: 'Inspector', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'CPU', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'CPU', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   for (const control of ['assemble', 'run', 'step', 'back', 'reset']) {
     await expect(page.locator('.editor-heading').getByTestId(`control-${control}`)).toBeVisible();
   }

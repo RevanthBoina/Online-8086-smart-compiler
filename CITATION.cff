@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: 'If you use the 8086 Smart Compiler in teaching or research, please cite it as below.'
+title: '8086 Smart Compiler'
+abstract: >-
+  A browser-only 8086 assembler, machine-code encoder and stepping simulator.
+  The lexer, parser, symbol table, two-pass assembler, encoder, decoder and
+  interpreter are written in Rust and compiled to WebAssembly; the workspace is
+  React and Monaco.
+type: software
+authors:
+  - family-names: Boina
+    given-names: Revanth
+    email: revanthb.7766@gmail.com
+repository-code: 'https://github.com/RevanthBoina/Online-8086-smart-compiler'
+url: 'https://revanthboina.github.io/Online-8086-smart-compiler/compile/'
+license: Apache-2.0
+keywords:
+  - 8086
+  - assembler
+  - emulator
+  - WebAssembly
+  - Rust
+  - React
+  - education
+version: 0.1.0
+date-released: 2026-12-13

@@ -17,25 +17,29 @@ test.describe('deployed compiler', () => {
     const failedAssets: string[] = [];
     const consoleErrors: string[] = [];
     let fingerprintedEngine = false;
-    page.on('request', request => { if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url())) fingerprintedEngine = true; });
-    page.on('requestfailed', request => {
+    page.on('request', (request) => {
+      if (/\/assets\/engine-[\w-]+\.wasm(?:\?|$)/.test(request.url())) fingerprintedEngine = true;
+    });
+    page.on('requestfailed', (request) => {
       if (/\.(?:js|css|wasm|woff2?)(\?|$)/.test(request.url())) failedAssets.push(request.url());
     });
-    page.on('response', response => {
+    page.on('response', (response) => {
       if (response.status() >= 400 && /\.(?:js|css|wasm)$/.test(response.url())) {
         failedAssets.push(`${response.status()} ${response.url()}`);
       }
     });
-    page.on('console', message => {
+    page.on('console', (message) => {
       if (message.type() === 'error') consoleErrors.push(message.text());
     });
 
     await page.goto(`${live}/compile/`, { waitUntil: 'networkidle' });
 
     await expect(page.getByRole('heading', { name: /8086 Smart Compiler/ })).toBeVisible();
+    // The header renders the live engine state: a green "Ready" plus the "WASM"
+    // detail when the Rust module has been instantiated.
     const status = page.getByRole('status', { name: 'Engine connection' });
-    await expect(status).toContainText('Rust engine · WebAssembly');
     await expect(status).toContainText('Ready');
+    await expect(status).toContainText('WASM');
     await expect(page.locator('.monaco-editor')).toBeVisible();
 
     expect(fingerprintedEngine).toBe(true);
@@ -91,6 +95,7 @@ test.describe('deployed compiler', () => {
 
   test('serves the engine harness and executes there too', async ({ page }) => {
     await page.goto(`${live}/dev.html`);
+    // The harness auto-runs on load, so the JSON is there without a click.
     const output = page.locator('#output');
     await expect(output).toContainText('"status": "halted"');
     await expect(output).toContainText('"ax": 15');

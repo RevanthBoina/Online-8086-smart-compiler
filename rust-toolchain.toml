@@ -1,0 +1,8 @@
+# The toolchain the CI workflows and the Pages deployment pin. Keep the three
+# in step: rust-toolchain.toml, .github/workflows/verify.yml and
+# .github/workflows/deploy.yml.
+[toolchain]
+channel = "1.88.0"
+components = ["rustfmt", "clippy", "rust-src"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

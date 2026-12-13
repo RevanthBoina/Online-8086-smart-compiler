@@ -5,9 +5,10 @@
 //! A program occupies one 64 KiB segment and starts at offset `0000h`. Code and
 //! data are laid out in source order with no implicit alignment. A label's value
 //! is the current segment offset, so `OFFSET label` and a bare label reference
-//! produce the same 16-bit value. Instructions are sized with the 8086 encoding
-//! model documented in `instruction_size`; machine-code bytes are emitted in a
-//! later phase, so only valid instruction IR and addresses are produced here.
+//! produce the same 16-bit value. Instructions are sized with the same 8086
+//! encoding model that `encoder` uses, so the layout here and the bytes emitted
+//! there can never disagree; the encoder rejects any instruction whose bytes do
+//! not match this layout.
 //!
 //! # Rejections
 //!
@@ -91,11 +92,13 @@ fn sort_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
     });
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct InstructionLayout {
     address: u16,
     size: u32,
-    valid: bool,
+    /// The form validated during layout, reused during resolution so the
+    /// instruction is validated exactly once.
+    form: Option<ValidatedForm>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -182,13 +185,11 @@ impl Layout {
             self.entry = Some(address);
         }
 
-        let mut valid = true;
-        let size = match validate_instruction(instruction) {
-            Ok(form) => form.size,
+        let (size, form) = match validate_instruction(instruction) {
+            Ok(form) => (form.size, Some(form)),
             Err(diagnostic) => {
                 diagnostics.push(diagnostic);
-                valid = false;
-                1
+                (1, None)
             }
         };
 
@@ -196,7 +197,7 @@ impl Layout {
         self.instructions.push(InstructionLayout {
             address,
             size,
-            valid,
+            form,
         });
         self.source_map.push(SourceMapEntry {
             address,
@@ -310,9 +311,9 @@ fn validate_instruction(instruction: &Instruction) -> Check {
         _ if mnemonic.is_binary_arithmetic() => validate_binary(instruction),
         Mnemonic::Inc | Mnemonic::Dec => validate_inc_dec(instruction),
         Mnemonic::Mul | Mnemonic::Imul | Mnemonic::Div | Mnemonic::Idiv => {
-            validate_unary_rm(instruction, true)
+            validate_unary_rm(instruction)
         }
-        Mnemonic::Neg | Mnemonic::Not => validate_unary_rm(instruction, true),
+        Mnemonic::Neg | Mnemonic::Not => validate_unary_rm(instruction),
         _ if mnemonic.is_shift() => validate_shift(instruction),
         _ => unreachable!("all supported mnemonics are handled"),
     }
@@ -365,14 +366,38 @@ fn validate_int(instruction: &Instruction) -> Check {
     }
 }
 
+/// True when a jump operand may take the bare numeric form.
+///
+/// A target such as `JMP -1` would otherwise be stored as the wrapped 16-bit
+/// address `FFFFh`, i.e. a jump 65 535 bytes forward from an instruction the
+/// author meant to step back. Absolute offsets are therefore unsigned 16-bit
+/// values, exactly like `[0FFFFh]`; a symbol or an expression such as
+/// `OFFSET label + 2` is still resolved as an address.
+fn is_valid_target(expression: &Expr) -> bool {
+    expression.symbol.is_some() || (0..=65_535).contains(&expression.addend)
+}
+
+/// Shared wording for an out-of-range absolute jump target.
+const JUMP_TARGET_MESSAGE: &str =
+    "a jump target must be an address between 0 and 65535 (absolute), or use OFFSET label";
+
 fn validate_jump(instruction: &Instruction) -> Check {
     expect_count(instruction, 1)?;
     let operand = &instruction.operands[0];
     match operand {
-        Operand::Immediate(_) => Ok(ValidatedForm {
-            widths: vec![Size::Word],
-            size: 3,
-        }),
+        Operand::Immediate(expression) => {
+            if !is_valid_target(expression) {
+                return Err(fail(
+                    codes::IMMEDIATE_RANGE,
+                    JUMP_TARGET_MESSAGE,
+                    expression.span,
+                ));
+            }
+            Ok(ValidatedForm {
+                widths: vec![Size::Word],
+                size: 3,
+            })
+        }
         Operand::Register(register) => {
             if !register.is_general_16() {
                 Err(fail(
@@ -404,10 +429,19 @@ fn validate_jump(instruction: &Instruction) -> Check {
 fn validate_conditional_jump(instruction: &Instruction) -> Check {
     expect_count(instruction, 1)?;
     match &instruction.operands[0] {
-        Operand::Immediate(_) => Ok(ValidatedForm {
-            widths: vec![Size::Word],
-            size: 2,
-        }),
+        Operand::Immediate(expression) => {
+            if !is_valid_target(expression) {
+                return Err(fail(
+                    codes::IMMEDIATE_RANGE,
+                    JUMP_TARGET_MESSAGE,
+                    expression.span,
+                ));
+            }
+            Ok(ValidatedForm {
+                widths: vec![Size::Word],
+                size: 2,
+            })
+        }
         _ => Err(fail(
             codes::OPERAND_TYPE,
             format!(
@@ -459,33 +493,136 @@ fn validate_push_pop(instruction: &Instruction) -> Check {
     }
 }
 
-fn validate_mov(instruction: &Instruction) -> Check {
-    expect_count(instruction, 2)?;
+/// Width of a memory operand that must be spelled out with BYTE/WORD PTR.
+fn memory_width(memory: &MemoryOperand) -> Result<Size, Diagnostic> {
+    memory.size.ok_or_else(|| {
+        fail(
+            codes::AMBIGUOUS_SIZE,
+            "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
+            memory.span,
+        )
+    })
+}
+
+/// Resolve the operation width shared by MOV's and the ALU instructions'
+/// register/register, register/memory, memory/register and
+/// register/immediate forms.
+///
+/// Both instruction families accept exactly the same operand shapes with the
+/// same width rules, so the check lives here once; the two validators only
+/// differ in the wording of their errors and in whether a memory destination
+/// with an immediate source is legal (it is not for MOV, because that is a
+/// store of a constant and each family has its own ambiguities to report).
+fn resolve_width(instruction: &Instruction, memory_message: &str) -> Result<Size, Diagnostic> {
+    let destination = &instruction.operands[0];
+    let source = &instruction.operands[1];
+    let mnemonic = instruction.mnemonic.as_str();
+
+    match (destination, source) {
+        (Operand::Register(destination), Operand::Register(source)) => {
+            if destination.size() != source.size() {
+                return Err(fail(
+                    codes::OPERAND_SIZE,
+                    format!(
+                        "register width mismatch: {} is {} and {} is {}",
+                        mnemonic,
+                        destination.name(),
+                        destination.size().name(),
+                        source.name(),
+                        source.size().name()
+                    ),
+                    instruction.span,
+                ));
+            }
+            Ok(destination.size())
+        }
+        (Operand::Register(destination), Operand::Memory(memory)) => {
+            if let Some(size) = memory.size {
+                if size != destination.size() {
+                    return Err(fail(
+                        codes::OPERAND_SIZE,
+                        format!(
+                            "cannot use {} memory with {} register {}",
+                            size.name(),
+                            destination.size().name(),
+                            destination.name()
+                        ),
+                        memory.span,
+                    ));
+                }
+            }
+            Ok(destination.size())
+        }
+        (Operand::Memory(memory), Operand::Register(source)) => {
+            if let Some(size) = memory.size {
+                if size != source.size() {
+                    return Err(fail(
+                        codes::OPERAND_SIZE,
+                        format!(
+                            "cannot use {} register {} with {} memory",
+                            source.size().name(),
+                            source.name(),
+                            size.name()
+                        ),
+                        memory.span,
+                    ));
+                }
+            }
+            Ok(source.size())
+        }
+        (Operand::Register(destination), Operand::Immediate(_)) => Ok(destination.size()),
+        (Operand::Memory(memory), Operand::Immediate(_)) => memory
+            .size
+            .ok_or_else(|| fail(codes::AMBIGUOUS_SIZE, memory_message, memory.span)),
+        // Rejected (MOV) or impossible after the checks above (ALU).
+        (Operand::Immediate(_), _) | (Operand::Memory(_), Operand::Memory(_)) => unreachable!(
+            "operand shapes are validated before the width is resolved"
+        ),
+    }
+}
+
+/// Two-operand shapes shared by every instruction family that reads a
+/// destination and a source: the destination may not be an immediate, and the
+/// two operands may not both be memory. `mnemonic` only affects the wording.
+fn reject_two_operand_shapes(instruction: &Instruction, mnemonic: &str) -> Result<(), Diagnostic> {
     let destination = &instruction.operands[0];
     let source = &instruction.operands[1];
 
     if matches!(destination, Operand::Immediate(_)) {
         return Err(fail(
             codes::OPERAND_TYPE,
-            "MOV destination cannot be an immediate",
+            format!("{mnemonic} destination cannot be an immediate"),
             operand_span(destination, instruction.span),
         ));
     }
     if matches!(destination, Operand::Memory(_)) && matches!(source, Operand::Memory(_)) {
         return Err(fail(
             codes::OPERAND_TYPE,
-            "MOV cannot transfer directly between two memory operands",
+            format!("{mnemonic} cannot use two memory operands"),
             instruction.span,
         ));
     }
+    Ok(())
+}
+
+fn validate_mov(instruction: &Instruction) -> Check {
+    expect_count(instruction, 2)?;
+    reject_two_operand_shapes(instruction, "MOV")?;
+    let destination = &instruction.operands[0];
+    let source = &instruction.operands[1];
 
     let destination_segment = is_segment_operand(destination);
     let source_segment = is_segment_operand(source);
 
+    // The 8086 has no MOV Sreg, Sreg encoding: 8E /r takes an r/m16 source
+    // (general register or memory) and 8C /r takes an r/m16 destination, so a
+    // segment register cannot appear in the ModR/M operand at all. `MOV DS, CS`
+    // is therefore invalid on real hardware, and the diagnostic points at the
+    // two instruction sequences that do work.
     if let (Some(_), Some(_)) = (destination_segment, source_segment) {
         return Err(fail(
             codes::OPERAND_TYPE,
-            "MOV cannot transfer between two segment registers",
+            "the 8086 has no segment-to-segment MOV; use MOV AX, CS / MOV DS, AX or PUSH CS / POP DS",
             instruction.span,
         ));
     }
@@ -494,7 +631,7 @@ fn validate_mov(instruction: &Instruction) -> Check {
         if register == Register::Cs {
             return Err(fail(
                 codes::UNSUPPORTED_FORM,
-                "CS cannot be loaded with MOV",
+                "CS cannot be loaded with MOV; use a far JMP, CALL or RET",
                 operand_span(destination, instruction.span),
             ));
         }
@@ -559,163 +696,37 @@ fn validate_mov(instruction: &Instruction) -> Check {
         return Ok(make_form(instruction, vec![Size::Word, Size::Word]));
     }
 
-    let width = match (destination, source) {
-        (Operand::Register(destination), Operand::Register(source)) => {
-            if destination.size() != source.size() {
-                return Err(fail(
-                    codes::OPERAND_SIZE,
-                    format!(
-                        "register width mismatch: {} is 8-bit and {} is 16-bit",
-                        destination.name(),
-                        source.name()
-                    ),
-                    instruction.span,
-                ));
-            }
-            destination.size()
-        }
-        (Operand::Register(destination), Operand::Memory(memory)) => {
-            if let Some(size) = memory.size {
-                if size != destination.size() {
-                    return Err(fail(
-                        codes::OPERAND_SIZE,
-                        format!(
-                            "cannot move {} into {} register {}",
-                            size.name(),
-                            destination.size().name(),
-                            destination.name()
-                        ),
-                        memory.span,
-                    ));
-                }
-            }
-            destination.size()
-        }
-        (Operand::Memory(memory), Operand::Register(source)) => {
-            if let Some(size) = memory.size {
-                if size != source.size() {
-                    return Err(fail(
-                        codes::OPERAND_SIZE,
-                        format!(
-                            "cannot move {} register {} into {} memory",
-                            source.size().name(),
-                            source.name(),
-                            size.name()
-                        ),
-                        memory.span,
-                    ));
-                }
-            }
-            source.size()
-        }
-        (Operand::Register(destination), Operand::Immediate(_)) => destination.size(),
-        (Operand::Memory(memory), Operand::Immediate(_)) => memory.size.ok_or_else(|| {
-            fail(
-                codes::AMBIGUOUS_SIZE,
-                "memory destination size is ambiguous; use BYTE PTR or WORD PTR",
-                memory.span,
-            )
-        })?,
-        (Operand::Immediate(_), _) => unreachable!("checked above"),
-        (Operand::Memory(_), Operand::Memory(_)) => unreachable!("checked above"),
-    };
-
+    let width = resolve_width(
+        instruction,
+        "memory destination size is ambiguous; use BYTE PTR or WORD PTR",
+    )?;
     Ok(make_form(instruction, vec![width, width]))
 }
 
 fn validate_binary(instruction: &Instruction) -> Check {
     expect_count(instruction, 2)?;
+    let mnemonic = instruction.mnemonic.as_str();
+    reject_two_operand_shapes(instruction, mnemonic)?;
+
     let destination = &instruction.operands[0];
     let source = &instruction.operands[1];
-
-    if matches!(destination, Operand::Immediate(_)) {
-        return Err(fail(
-            codes::OPERAND_TYPE,
-            format!(
-                "{} destination cannot be an immediate",
-                instruction.mnemonic.as_str()
-            ),
-            operand_span(destination, instruction.span),
-        ));
-    }
-    if matches!(destination, Operand::Memory(_)) && matches!(source, Operand::Memory(_)) {
-        return Err(fail(
-            codes::OPERAND_TYPE,
-            format!(
-                "{} cannot use two memory operands",
-                instruction.mnemonic.as_str()
-            ),
-            instruction.span,
-        ));
-    }
     if is_segment_operand(destination).is_some() || is_segment_operand(source).is_some() {
         return Err(fail(
             codes::OPERAND_TYPE,
-            format!(
-                "segment registers cannot be used with {}",
-                instruction.mnemonic.as_str()
-            ),
+            format!("segment registers cannot be used with {mnemonic}"),
             instruction.span,
         ));
     }
-
-    let width = match (destination, source) {
-        (Operand::Register(destination), Operand::Register(source)) => {
-            if destination.size() != source.size() {
-                return Err(fail(
-                    codes::OPERAND_SIZE,
-                    "register width mismatch",
-                    instruction.span,
-                ));
-            }
-            destination.size()
-        }
-        (Operand::Register(destination), Operand::Memory(memory)) => {
-            if let Some(size) = memory.size {
-                if size != destination.size() {
-                    return Err(fail(
-                        codes::OPERAND_SIZE,
-                        format!(
-                            "cannot use {} memory with {} register {}",
-                            size.name(),
-                            destination.size().name(),
-                            destination.name()
-                        ),
-                        memory.span,
-                    ));
-                }
-            }
-            destination.size()
-        }
-        (Operand::Register(destination), Operand::Immediate(_)) => destination.size(),
-        (Operand::Memory(memory), Operand::Register(source)) => {
-            if let Some(size) = memory.size {
-                if size != source.size() {
-                    return Err(fail(
-                        codes::OPERAND_SIZE,
-                        "memory and register widths do not match",
-                        memory.span,
-                    ));
-                }
-            }
-            source.size()
-        }
-        (Operand::Memory(memory), Operand::Immediate(_)) => memory.size.ok_or_else(|| {
-            fail(
-                codes::AMBIGUOUS_SIZE,
-                "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
-                memory.span,
-            )
-        })?,
-        (Operand::Memory(_), Operand::Memory(_)) => unreachable!("checked above"),
-        (Operand::Immediate(_), _) => unreachable!("checked above"),
-    };
 
     // The generic opcode + ModR/M + immediate model always uses an immediate
     // as wide as the operation. The 8086's sign-extended 8-bit form
     // (83 /r ib) for word arithmetic is a separate encoding that this
     // assembler deliberately does not model, so SUB AX, 1 reserves a full
     // word. Byte destinations still use a byte immediate.
+    let width = resolve_width(
+        instruction,
+        "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
+    )?;
     Ok(make_form(instruction, vec![width, width]))
 }
 
@@ -733,13 +744,7 @@ fn validate_inc_dec(instruction: &Instruction) -> Check {
                 operand_span(operand, instruction.span),
             ))
         }
-        Operand::Memory(memory) => memory.size.ok_or_else(|| {
-            fail(
-                codes::AMBIGUOUS_SIZE,
-                "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
-                memory.span,
-            )
-        })?,
+        Operand::Memory(memory) => memory_width(memory)?,
         Operand::Immediate(_) => {
             return Err(fail(
                 codes::OPERAND_TYPE,
@@ -751,7 +756,7 @@ fn validate_inc_dec(instruction: &Instruction) -> Check {
     Ok(make_form(instruction, vec![width]))
 }
 
-fn validate_unary_rm(instruction: &Instruction, require_memory_size: bool) -> Check {
+fn validate_unary_rm(instruction: &Instruction) -> Check {
     expect_count(instruction, 1)?;
     let operand = &instruction.operands[0];
     let width = match operand {
@@ -766,17 +771,7 @@ fn validate_unary_rm(instruction: &Instruction, require_memory_size: bool) -> Ch
                 operand_span(operand, instruction.span),
             ))
         }
-        Operand::Memory(memory) => match memory.size {
-            Some(size) => size,
-            None if require_memory_size => {
-                return Err(fail(
-                    codes::AMBIGUOUS_SIZE,
-                    "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
-                    memory.span,
-                ))
-            }
-            None => Size::Word,
-        },
+        Operand::Memory(memory) => memory_width(memory)?,
         Operand::Immediate(_) => {
             return Err(fail(
                 codes::OPERAND_TYPE,
@@ -805,13 +800,7 @@ fn validate_shift(instruction: &Instruction) -> Check {
                 operand_span(destination, instruction.span),
             ))
         }
-        Operand::Memory(memory) => memory.size.ok_or_else(|| {
-            fail(
-                codes::AMBIGUOUS_SIZE,
-                "memory operand size is ambiguous; use BYTE PTR or WORD PTR",
-                memory.span,
-            )
-        })?,
+        Operand::Memory(memory) => memory_width(memory)?,
         Operand::Immediate(_) => {
             return Err(fail(
                 codes::OPERAND_TYPE,
@@ -1058,14 +1047,12 @@ impl<'a> Resolver<'a> {
             match &item.kind {
                 ItemKind::Label(_) => {}
                 ItemKind::Instruction(instruction) => {
-                    let slot = layout.instructions[instruction_index];
+                    let slot = layout.instructions[instruction_index].clone();
                     instruction_index += 1;
-                    if slot.valid {
-                        if let Some(resolved) =
-                            self.resolve_instruction(instruction, slot, diagnostics)
-                        {
-                            instructions.push(resolved);
-                        }
+                    if let Some(resolved) =
+                        self.resolve_instruction(instruction, slot, diagnostics)
+                    {
+                        instructions.push(resolved);
                     }
                 }
                 ItemKind::Data(declaration) => {
@@ -1093,10 +1080,7 @@ impl<'a> Resolver<'a> {
         slot: InstructionLayout,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Option<AssembledInstruction> {
-        let widths = match validate_instruction(instruction) {
-            Ok(form) => form.widths,
-            Err(_) => return None,
-        };
+        let widths = slot.form.as_ref()?.widths.clone();
 
         let mut operands = Vec::with_capacity(instruction.operands.len());
         let mut source_values = Vec::new();
@@ -1150,7 +1134,11 @@ impl<'a> Resolver<'a> {
                             Some(0)
                         }
                     } else {
-                        if !(-32768..=32767).contains(&value) {
+                        // A displacement is embedded as a 16-bit field, so
+                        // the same unsigned range that `[0FFFFh]` accepts
+                        // applies to `[BX+0FFFFh]`; two's-complement values
+                        // such as -1 remain valid.
+                        if !(-32768..=65535).contains(&value) {
                             diagnostics.push(fail(
                                 codes::IMMEDIATE_RANGE,
                                 format!("displacement {value} does not fit in 16 bits"),
@@ -1183,11 +1171,12 @@ impl<'a> Resolver<'a> {
             }
         }
 
-        self.check_instruction_ranges(instruction, slot, &operands, diagnostics);
+        self.check_instruction_ranges(instruction, &slot, &operands, diagnostics);
 
         Some(AssembledInstruction {
             address: slot.address,
             size: slot.size,
+            encoded: Vec::new(),
             mnemonic: instruction.mnemonic,
             text: instruction.text.clone(),
             operands,
@@ -1199,7 +1188,7 @@ impl<'a> Resolver<'a> {
     fn check_instruction_ranges(
         &self,
         instruction: &Instruction,
-        slot: InstructionLayout,
+        slot: &InstructionLayout,
         operands: &[ResolvedOperand],
         diagnostics: &mut Vec<Diagnostic>,
     ) {

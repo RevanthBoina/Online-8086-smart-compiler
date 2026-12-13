@@ -96,29 +96,28 @@ impl Parser<'_> {
             return;
         };
 
+        // `count DB 10` is a label without its colon. Recovery keeps going: the
+        // label is defined and the statement after it is parsed, so the rest of
+        // the program (and the rest of its diagnostics) is still checked.
         if Mnemonic::from_name(word).is_none()
             && DataDirective::from_name(word).is_none()
             && !is_unsupported_directive(word)
         {
-            if let Some(TokenKind::Identifier(next)) = self.peek_kind(1).cloned() {
-                if DataDirective::from_name(&next).is_some() {
-                    self.diagnostics.push(Diagnostic::error(
-                        codes::INVALID_LABEL,
-                        format!("expected ':' after label '{word}' before {next}"),
-                        first.span,
-                    ));
-                    self.skip_line();
-                    return;
+            if self.following_statement_supports_label() {
+                self.diagnostics.push(Diagnostic::error(
+                    codes::INVALID_LABEL,
+                    format!("expected ':' after label '{word}'"),
+                    first.span,
+                ));
+                if !crate::instruction::is_reserved_name(word) {
+                    self.items.push(Item {
+                        kind: ItemKind::Label(word.clone()),
+                        span: first.span,
+                    });
                 }
-                if is_unsupported_directive(&next) {
-                    self.diagnostics.push(Diagnostic::error(
-                        codes::UNSUPPORTED_DIRECTIVE,
-                        format!("directive '{next}' is not supported"),
-                        self.tokens[self.position + 1].span,
-                    ));
-                    self.skip_line();
-                    return;
-                }
+                self.advance();
+                self.parse_line();
+                return;
             }
         }
 
@@ -147,6 +146,15 @@ impl Parser<'_> {
             ));
             self.skip_line();
         }
+    }
+
+    /// True when the identifier after the current one starts a statement that
+    /// can carry a label, i.e. the current identifier is a colon-less label.
+    fn following_statement_supports_label(&self) -> bool {
+        matches!(self.peek_kind(1), Some(TokenKind::Identifier(next))
+            if Mnemonic::from_name(next).is_some()
+                || DataDirective::from_name(next).is_some()
+                || is_unsupported_directive(next))
     }
 
     fn parse_instruction(&mut self, word: String, span: Span) -> bool {
@@ -315,7 +323,7 @@ impl Parser<'_> {
                             value_start,
                         ));
                     }
-                    match self.parse_symbol_expression(true) {
+                    match self.parse_expr(true) {
                         Some(expression) => Some(DataValue::Expr(expression)),
                         None => {
                             self.diagnostics.push(Diagnostic::error(
@@ -381,16 +389,7 @@ impl Parser<'_> {
                 if let Some(register) = Register::from_name(&name) {
                     if register.is_segment() && matches!(self.peek_kind(1), Some(TokenKind::Colon))
                     {
-                        let segment_span = self.current().span;
-                        self.advance();
-                        let colon_span = self.current().span;
-                        self.advance();
-                        self.diagnostics.push(Diagnostic::error(
-                            codes::UNSUPPORTED_FORM,
-                            "segment override prefixes are not supported",
-                            segment_span.merge(colon_span),
-                        ));
-                        return self.parse_memory(None).map(Operand::Memory);
+                        return self.parse_segment_override(None);
                     }
                     self.advance();
                     return Some(Operand::Register(register));
@@ -465,16 +464,7 @@ impl Parser<'_> {
                             if register.is_segment()
                                 && matches!(self.peek_kind(1), Some(TokenKind::Colon))
                             {
-                                let override_span = self.current().span;
-                                self.advance();
-                                let colon_span = self.current().span;
-                                self.advance();
-                                self.diagnostics.push(Diagnostic::error(
-                                    codes::UNSUPPORTED_FORM,
-                                    "segment override prefixes are not supported",
-                                    override_span.merge(colon_span),
-                                ));
-                                return self.parse_memory(Some(size)).map(Operand::Memory);
+                                return self.parse_segment_override(Some(size));
                             }
                             self.diagnostics.push(Diagnostic::error(
                                 codes::OPERAND_TYPE,
@@ -484,13 +474,15 @@ impl Parser<'_> {
                             return None;
                         }
                     }
-                    let expression = self.parse_symbol_expression(false)?;
+                    let expression = self.parse_expr(false)?;
                     let span = qualifier_span.merge(expression.span);
                     return Some(Operand::Memory(MemoryOperand {
                         size: Some(size),
                         base: None,
                         index: None,
                         displacement: expression,
+                        newline_in_brackets: false,
+                        segment_override: false,
                         span,
                     }));
                 }
@@ -574,11 +566,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Parse a symbol expression in a memory operand or data declaration.
-    fn parse_symbol_expression(&mut self, allow_offset: bool) -> Option<Expr> {
-        self.parse_expr(allow_offset)
-    }
-
     /// Optional `+ constant` / `- constant` after a symbol.
     fn parse_optional_addend(&mut self) -> (i64, Option<Span>) {
         let sign = match self.current_kind() {
@@ -614,6 +601,7 @@ impl Parser<'_> {
         let mut symbol: Option<(String, Span)> = None;
         let mut addend = 0_i64;
         let mut first_term = true;
+        let mut newline_in_brackets = false;
 
         while !matches!(
             self.current_kind(),
@@ -628,6 +616,17 @@ impl Parser<'_> {
                     TokenKind::Minus => {
                         self.advance();
                         sign = -1;
+                    }
+                    TokenKind::Newline => {
+                        // The operand continues on the next line only after a
+                        // separator; without one the brackets are unterminated.
+                        self.diagnostics.push(Diagnostic::error(
+                            codes::EXPECTED_BRACKET,
+                            "expected ']' to close memory operand before the end of the line",
+                            self.current().span,
+                        ));
+                        self.skip_to_bracket_end();
+                        return None;
                     }
                     _ => {
                         self.diagnostics.push(Diagnostic::error(
@@ -646,6 +645,12 @@ impl Parser<'_> {
                 sign = -1;
             }
             first_term = false;
+            // `[BX +\n SI]` / `[BX + \n SI]` are one operand; the newline is
+            // whitespace here because a separator already ended the term.
+            while matches!(self.current_kind(), TokenKind::Newline) {
+                newline_in_brackets = true;
+                self.advance();
+            }
 
             match self.current_kind().clone() {
                 TokenKind::Identifier(name) => {
@@ -655,11 +660,12 @@ impl Parser<'_> {
                             self.advance();
                             if matches!(self.current_kind(), TokenKind::Colon) {
                                 self.advance();
-                                self.diagnostics.push(Diagnostic::error(
-                                    codes::UNSUPPORTED_FORM,
-                                    "segment override prefixes are not supported",
+                                // One message for every override spelling, so a
+                                // statement never reports the same limitation
+                                // twice with different wording.
+                                self.report_segment_override(
                                     segment_span.merge(self.tokens[self.position - 2].span),
-                                ));
+                                );
                                 first_term = true;
                                 continue;
                             }
@@ -781,8 +787,56 @@ impl Parser<'_> {
             base,
             index,
             displacement,
+            newline_in_brackets,
+            segment_override: false,
             span: open.merge(close),
         })
+    }
+
+    /// Report an unsupported segment override prefix.
+    fn report_segment_override(&mut self, span: Span) {
+        self.diagnostics.push(Diagnostic::error(
+            codes::UNSUPPORTED_FORM,
+            "segment override prefixes are not supported; the operand always uses \
+             the default segment for its address registers",
+            span,
+        ));
+    }
+
+    /// Parse `SEG:[...]` or `SEG:symbol` after a segment register and colon.
+    ///
+    /// Segment override prefixes are a real 8086 feature that this assembler
+    /// does not implement yet. The override is reported once, from here, and
+    /// the operand is still parsed so the rest of the statement is checked.
+    fn parse_segment_override(&mut self, size: Option<Size>) -> Option<Operand> {
+        let segment_span = self.current().span;
+        self.advance(); // segment register
+        let colon_span = self.current().span;
+        self.advance(); // ':'
+        self.report_segment_override(segment_span.merge(colon_span));
+
+        if matches!(self.current_kind(), TokenKind::LBracket) {
+            return self.parse_memory(size).map(|mut memory| {
+                memory.segment_override = true;
+                Operand::Memory(memory)
+            });
+        }
+        if let TokenKind::Identifier(name) = self.current_kind().clone() {
+            if Register::from_name(&name).is_none() {
+                let expression = self.parse_expr(true)?;
+                let span = segment_span.merge(expression.span);
+                return Some(Operand::Memory(MemoryOperand {
+                    size,
+                    base: None,
+                    index: None,
+                    displacement: expression,
+                    newline_in_brackets: false,
+                    segment_override: true,
+                    span,
+                }));
+            }
+        }
+        None
     }
 
     fn classify_address_registers(
