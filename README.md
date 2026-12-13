@@ -251,7 +251,7 @@ programs and tests use:
 count:  DB 10
 values: DW 1000, -2, ?
 msg:    DB 'Hi', 13, 10, 0
-ptr:    DW OFFSET msg
+msgptr: DW OFFSET msg
 ```
 
 `DB`/`DW` accept multiple comma-separated values, signed integers, quoted ASCII

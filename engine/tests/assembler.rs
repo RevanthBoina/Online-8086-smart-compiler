@@ -747,7 +747,8 @@ fn segment_override_is_reported_once_by_the_shared_helper() {
 #[test]
 fn directive_example_from_the_readme_assembles() {
     let result = assemble(
-        "count: DB 10\nvalues: DW 1000, -2, ?\nmsg: DB 'Hi', 13, 10, 0\nptr: DW OFFSET msg\nMOV AX, 1",
+        // The label is `msgptr`, not `ptr`: PTR is a reserved qualifier.
+        "count: DB 10\nvalues: DW 1000, -2, ?\nmsg: DB 'Hi', 13, 10, 0\nmsgptr: DW OFFSET msg\nMOV AX, 1",
     );
     assert!(result.succeeded(), "{:#?}", result.diagnostics);
     let assembled = result.program.unwrap();
