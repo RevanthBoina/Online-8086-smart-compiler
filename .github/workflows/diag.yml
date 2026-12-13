@@ -18,10 +18,15 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo check --workspace --all-targets > /tmp/check.log 2>&1
+          cargo check --workspace --all-targets --message-format short > /tmp/check.log 2>&1
           echo "status=$?" >> /tmp/check.log
+          python3 - <<'PY'
+          import re, pathlib
+          raw = pathlib.Path('/tmp/check.log').read_text(errors='replace')
+          text = re.sub(r'\x1b\[[0-9;]*m', '', raw)
+          lines = [l for l in text.splitlines() if re.search(r'(error|warning)[^ ]*:', l) or 'status=' in l]
+          for l in lines[:60]:
+              escaped = l.replace('%', '%25').replace('\r', ' ')[:300]
+              print(f'::error::S {escaped}')
+          PY
           exit 0
-      - uses: actions/upload-artifact@v4
-        with:
-          name: check-log
-          path: /tmp/check.log
