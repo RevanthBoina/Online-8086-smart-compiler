@@ -17,6 +17,7 @@ jobs:
       - name: cargo check
         shell: bash
         run: |
+          set +e
           cargo check --workspace --all-targets > /tmp/check.log 2>&1
           echo "status=$?" >> /tmp/check.log
           exit 0
