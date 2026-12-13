@@ -484,14 +484,15 @@ mod tests {
         // not one of the loaded ones.
         let mut cpu = cpu("NOP\nHLT");
         cpu.image.bytes.push(0xb8); // a MOV AX, imm16 with its immediate missing
-        cpu.image.instructions.push(crate::encoder::EncodedInstruction {
+        let truncated = crate::encoder::EncodedInstruction {
             address: 2,
             span: Span::new(0, 1, 1, 0),
             mnemonic: Mnemonic::Mov,
             bytes: vec![0xb8],
             modrm_offset: None,
             fields: Vec::new(),
-        });
+        };
+        cpu.image.instructions.push(truncated);
         cpu.memory.write_physical_byte(2, 0xb8);
         cpu.ip = 2;
         let fault = cpu.step().expect_err("past the end of the image");
