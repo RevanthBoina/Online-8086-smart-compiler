@@ -487,16 +487,17 @@ fn writing_cs_is_rejected_even_if_a_program_is_constructed_manually() {
 }
 
 #[test]
-fn malformed_constructed_addressing_faults_without_panicking() {
+fn malformed_constructed_addressing_is_rejected_without_panicking() {
+    // A hand-built program whose effective address cannot be encoded is an
+    // error from the fallible constructor, never a panic.
     let mut program = program("MOV AX, [BX]\nHLT");
     if let ResolvedOperand::Memory { base, .. } = &mut program.instructions[0].operands[1] {
         *base = Some(Register::Ax);
     } else {
         panic!("expected memory operand");
     }
-    let mut session = ExecutionSession::new(program);
-    assert!(matches!(session.step(), Err(RuntimeFault::InvalidOperand { .. })));
-    assert_eq!(session.status(), ExecutionStatus::Faulted);
+    let error = ExecutionSession::try_new(program).expect_err("invalid effective address");
+    assert!(error.contains("invalid effective address"), "{error}");
 }
 
 #[test]
@@ -513,8 +514,10 @@ fn instruction_bytes_come_from_memory() {
 
 #[test]
 fn jumping_into_the_middle_of_an_instruction_faults() {
-    // JMP 1 lands inside `MOV AX, 1234h` (B8 34 12).
-    let mut session = start("JMP 1");
+    // JMP 1 lands inside the second instruction, so the jump itself succeeds
+    // and the *next* fetch faults.
+    let mut session = start("JMP 1\nMOV AX, 1234h");
+    session.step().expect("the jump executes");
     let fault = session.step().unwrap_err();
     assert_eq!(fault.kind(), "misaligned-instruction-pointer");
     assert_eq!(session.status(), ExecutionStatus::Faulted);
@@ -522,6 +525,7 @@ fn jumping_into_the_middle_of_an_instruction_faults() {
 
     // Landing on a data declaration is reported separately.
     let mut session = start("JMP 2\nvalue: DB 1");
+    session.step().expect("the jump executes");
     let fault = session.step().unwrap_err();
     assert_eq!(fault.kind(), "instruction-pointer-in-data");
 }
@@ -550,8 +554,8 @@ fn applying_edits_to_a_halted_program_still_works() {
     assert_eq!(session.ip(), 8);
     let edited = program("MOV AX, 3\nADD AX, 5\nHLT");
     session.apply_program(edited, Vec::new()).unwrap();
-    // The checkpoint itself is still the halted state...
-    assert_eq!(session.status(), ExecutionStatus::Halted);
+    // Attaching edited source reopens the checkpoint.
+    assert_eq!(session.status(), ExecutionStatus::Paused);
     session.reset();
     assert_eq!(session.status(), ExecutionStatus::Ready);
     session.run(10);
