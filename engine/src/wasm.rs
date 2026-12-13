@@ -560,7 +560,9 @@ mod tests {
     fn memory_reads_are_bounded() {
         assemble_source("value: DB 1, 2, 3\nHLT");
         let window = unsafe { read_result(engine_read_memory(0, 8)) };
-        assert!(window.contains("\"bytes\":[1,2,3,0,0,0,0,0]"), "{window}");
+        // The data bytes are followed by the HLT the assembler placed after
+        // them: code and data share the image the CPU loads into memory.
+        assert!(window.contains("\"bytes\":[1,2,3,244,0,0,0,0]"), "{window}");
         let clamped = unsafe { read_result(engine_read_memory(0, 999_999)) };
         assert!(clamped.contains("\"length\":4096"), "{clamped}");
     }
