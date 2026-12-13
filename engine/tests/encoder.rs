@@ -117,7 +117,9 @@ fn direct_word_stores_emit_their_displacement() {
 
 #[test]
 fn based_displacement_accepts_sixteen_bit_unsigned_values() {
-    // `[BX+0FFFFh]` is a negative byte displacement at the machine-code level.
-    assert_eq!(bytes("MOV AX, [BX+0FFFFh]"), [0x8b, 0x47, 0xff]);
+    // The layout always sizes a displacement before its value is known, so a
+    // value outside the signed byte range reserves and emits `disp16`:
+    // 0FFFFh is `FF FF`, not a sign-extended byte.
+    assert_eq!(bytes("MOV AX, [BX+0FFFFh]"), [0x8b, 0x87, 0xff, 0xff]);
     assert_eq!(bytes("MOV AX, [BX+0FFh]"), [0x8b, 0x87, 0xff, 0x00]);
 }

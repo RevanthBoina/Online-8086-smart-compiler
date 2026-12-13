@@ -270,7 +270,9 @@ strings (`DB` only), `?`, and a single symbol expression.
   `OFFSET table + 4`.
 - `BYTE PTR` and `WORD PTR`, with or without brackets for a direct symbol.
 - A displacement is a 16-bit field, so `[0FFFFh]` and `[BX+0FFFFh]` are both
-  accepted, and `[BX-1]` means `[BX+0FFFFh]`.
+  accepted, and `[BX-1]` means `[BX+0FFFFh]`. Because a displacement is sized
+  before its value is known, `[BX+0FFFFh]` uses `disp16` (`8B 87 FF FF`) while
+  a value that fits in a signed byte uses `disp8` (`[BX+127]` → `8B 7F 7F`).
 - Brackets stay balanced across a line break when a `+`/`-` continues the
   operand: `[BX +` on one line and `SI]` on the next is one operand.
 
