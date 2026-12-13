@@ -399,7 +399,10 @@ impl Cpu {
     /// instruction bytes are written into memory, but declared data is left
     /// exactly as the running program left it, and the queue is refilled from
     /// the new bytes.
-    pub(crate) fn replace_program(&mut self, program: AssembledProgram) -> Result<(), EncodingError> {
+    pub(crate) fn replace_program(
+        &mut self,
+        program: AssembledProgram,
+    ) -> Result<(), EncodingError> {
         // A program that assembled cleanly encodes; an encoding failure here
         // means the encoder and the layout disagree, which is a compiler bug.
         let image = encode(&program)?;
