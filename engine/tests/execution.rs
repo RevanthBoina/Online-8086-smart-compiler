@@ -356,8 +356,9 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
     assert_eq!(
         session.run(10),
         ExecutionStatus::Halted,
-        "fault: {:?}",
-        session.fault()
+        "fault: {:?} memory: {:?}",
+        session.fault(),
+        (0..12).map(|o| session.memory().read_byte(0, o)).collect::<Vec<_>>()
     );
     assert!(session.fault().is_none());
     let last = session.last_record().expect("the HLT");
