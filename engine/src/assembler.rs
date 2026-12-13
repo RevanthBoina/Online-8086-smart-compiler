@@ -1045,9 +1045,7 @@ impl<'a> Resolver<'a> {
                 ItemKind::Instruction(instruction) => {
                     let slot = layout.instructions[instruction_index].clone();
                     instruction_index += 1;
-                    if let Some(resolved) =
-                        self.resolve_instruction(instruction, slot, diagnostics)
-                    {
+                    if let Some(resolved) = self.resolve_instruction(instruction, slot, diagnostics) {
                         instructions.push(resolved);
                     }
                 }

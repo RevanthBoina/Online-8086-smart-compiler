@@ -99,11 +99,13 @@ impl Cpu {
     pub fn try_new(program: AssembledProgram) -> Result<Self, EncodingError> {
         let image = encode(&program)?;
         let mut memory = Memory::new();
-        memory.load_encoded_image(&image).map_err(|message| EncodingError {
-            address: image.origin,
-            span: Span::new(0, 1, 1, 0),
-            message: message.to_string(),
-        })?;
+        memory
+            .load_encoded_image(&image)
+            .map_err(|message| EncodingError {
+                address: image.origin,
+                span: Span::new(0, 1, 1, 0),
+                message: message.to_string(),
+            })?;
         let meta = program
             .instructions
             .iter()
