@@ -161,6 +161,12 @@ impl Cpu {
 
     /// Why `address` cannot begin an instruction.
     fn boundary_fault(&self, address: u16) -> RuntimeFault {
+        // Past the end of the loaded image nothing was ever part of the
+        // program, so the pointer does not name any instruction at all.
+        let image_end = u32::from(self.image.origin) + self.image.bytes.len() as u32;
+        if u32::from(address) >= image_end {
+            return RuntimeFault::InvalidInstructionPointer { ip: address, location: None };
+        }
         if self.in_data(address) {
             return RuntimeFault::InstructionPointerInData { ip: address, location: None };
         }
