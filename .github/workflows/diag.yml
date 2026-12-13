@@ -4,25 +4,44 @@ on:
   push:
     branches: ['arena/757e67e9-online-8086-smart-compiler']
 permissions:
-  contents: write
+  contents: read
 jobs:
-  format:
+  report:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.88.0'
-          components: rustfmt
-      - name: Format the Rust sources
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: run checks
         shell: bash
         run: |
-          cargo fmt --all
-          if git diff --quiet; then
-            echo "already formatted"
-          else
-            git config user.name "rustfmt"
-            git config user.email "actions@users.noreply.github.com"
-            git commit -am "Apply rustfmt [skip ci]"
-            git push
-          fi
+          set +e
+          : > /tmp/report.log
+          cargo fmt --all -- --check >> /tmp/report.log 2>&1
+          echo "fmt_status=$?" >> /tmp/report.log
+          cargo clippy --workspace --all-targets --message-format short -- -D warnings >> /tmp/report.log 2>&1
+          echo "clippy_status=$?" >> /tmp/report.log
+          cargo test --workspace >> /tmp/report.log 2>&1
+          echo "test_status=$?" >> /tmp/report.log
+          npm run build:wasm >> /tmp/report.log 2>&1
+          echo "wasm_status=$?" >> /tmp/report.log
+          npm ci --no-audit --no-fund >> /tmp/report.log 2>&1
+          npm test >> /tmp/report.log 2>&1
+          echo "npmtest_status=$?" >> /tmp/report.log
+          npm run lint >> /tmp/report.log 2>&1
+          echo "lint_status=$?" >> /tmp/report.log
+          python3 - <<'PY'
+          import re, pathlib
+          raw = pathlib.Path('/tmp/report.log').read_text(errors='replace')
+          text = re.sub(r'\x1b\[[0-9;]*m', '', raw)
+          keep = [l for l in text.splitlines() if re.search(r'(error|warning)(\[|:)|^test result|FAIL |^failures:|^---- |_status=|^== |panicked at', l)]
+          for l in keep[:70]:
+              print('::error::S ' + l.replace('%', '%25').replace('\r', ' ')[:300])
+          PY
+          exit 0
