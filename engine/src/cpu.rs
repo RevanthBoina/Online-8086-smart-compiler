@@ -181,7 +181,8 @@ impl Cpu {
         // different instruction from the middle of the intended one.
         if let Some(instruction) = self.image.instructions.iter().find(|instruction| {
             u32::from(address) > u32::from(instruction.address)
-                && u32::from(address) < u32::from(instruction.address) + instruction.bytes.len() as u32
+                && u32::from(address)
+                    < u32::from(instruction.address) + instruction.bytes.len() as u32
         }) {
             return RuntimeFault::execution_error(
                 address,
