@@ -509,14 +509,11 @@ fn memory_width(memory: &MemoryOperand) -> Result<Size, Diagnostic> {
 /// register/immediate forms.
 ///
 /// Both instruction families accept exactly the same operand shapes with the
-/// same width rules, so the check lives here once; the two validators only
-/// differ in the wording of their errors and in whether a memory destination
-/// with an immediate source is legal (it is not for MOV, because that is a
-/// store of a constant and each family has its own ambiguities to report).
+/// same width rules, so the check lives here once. Only the wording of the
+/// ambiguous-memory diagnostic differs, which the caller supplies.
 fn resolve_width(instruction: &Instruction, memory_message: &str) -> Result<Size, Diagnostic> {
     let destination = &instruction.operands[0];
     let source = &instruction.operands[1];
-    let mnemonic = instruction.mnemonic.as_str();
 
     match (destination, source) {
         (Operand::Register(destination), Operand::Register(source)) => {
@@ -525,7 +522,6 @@ fn resolve_width(instruction: &Instruction, memory_message: &str) -> Result<Size
                     codes::OPERAND_SIZE,
                     format!(
                         "register width mismatch: {} is {} and {} is {}",
-                        mnemonic,
                         destination.name(),
                         destination.size().name(),
                         source.name(),

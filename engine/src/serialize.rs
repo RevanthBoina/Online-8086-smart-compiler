@@ -12,7 +12,7 @@ use crate::diagnostics::Diagnostic;
 use crate::execution::{ExecutionSession, ExecutionStatus, StepRecord};
 use crate::faults::{FaultLocation, RuntimeFault};
 use crate::flags::Flags;
-use crate::instruction::{AssembledProgram, Mnemonic, Register};
+use crate::instruction::{AssembledProgram, Register};
 use crate::memory::{MemoryChange, ADDRESS_MASK, MEMORY_SIZE};
 use crate::registers::Registers;
 

@@ -356,7 +356,7 @@ pub extern "C" fn engine_step_back() -> *mut u8 {
 /// Full session snapshot as JSON (status, IP, registers, flags, fault).
 #[no_mangle]
 pub extern "C" fn engine_session_state() -> *mut u8 {
-    session_result(serialize::session_json)
+    session_result(|session| serialize::session_json(session))
 }
 
 /// Execute one instruction and return the updated session state.
@@ -424,7 +424,7 @@ pub extern "C" fn engine_set_history_limit(limit: u32) -> *mut u8 {
 /// Bounded history window (`historyLimit`, `droppedHistory`, `history`).
 #[no_mangle]
 pub extern "C" fn engine_history() -> *mut u8 {
-    session_result(serialize::history_json)
+    session_result(|session| serialize::history_json(session))
 }
 
 /// Read `length` memory bytes starting at `address`.

@@ -311,6 +311,7 @@ impl Cpu {
             operands: decoded.operands,
             source_values: meta.source_values,
             span: meta.span,
+            encoded: Vec::new(),
         }
         .with_bytes(bytes)
     }
@@ -396,8 +397,16 @@ impl Cpu {
     /// exactly as the running program left it, and the queue is refilled from
     /// the new bytes.
     pub(crate) fn replace_program(&mut self, program: AssembledProgram) -> Result<(), EncodingError> {
+        // A program that assembled cleanly encodes; an encoding failure here
+        // means the encoder and the layout disagree, which is a compiler bug.
         let image = encode(&program)?;
-        self.memory.load_code_bytes(&image, self.registers.cs)?;
+        self.memory
+            .load_code_bytes(&image, self.registers.cs)
+            .map_err(|message| EncodingError {
+                address: image.origin,
+                span: Span::new(0, 1, 1, 0),
+                message: message.to_string(),
+            })?;
         self.meta = program
             .instructions
             .iter()
@@ -462,7 +471,6 @@ mod tests {
         assert_eq!(cpu.status, CpuStatus::Faulted);
     }
 
-    #[test]
     #[test]
     fn an_instruction_that_runs_past_the_image_faults_as_truncated() {
         // Zeroed memory after the loaded image makes the decoder wait for bytes
