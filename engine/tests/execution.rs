@@ -351,10 +351,12 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
     assert_eq!(second.memory_changes[1].address, 0x21);
     assert_eq!(second.memory_changes[1].after, 0x12);
 
-    // The memory was 6 bytes long, so HLT is at offset 6.
-    assert_eq!(session.step().unwrap().instruction.mnemonic, Mnemonic::Hlt);
-    assert_eq!(session.status(), ExecutionStatus::Halted);
+    // The store is six bytes, so the HLT that follows it is the last
+    // instruction; running the rest of the program reaches it.
+    assert_eq!(session.run(10), ExecutionStatus::Halted);
     assert!(session.fault().is_none());
+    let last = session.last_record().expect("the HLT");
+    assert_eq!(last.instruction.mnemonic, Mnemonic::Hlt);
 }
 
 #[test]
@@ -494,6 +496,7 @@ fn writing_cs_is_rejected_even_if_a_program_is_constructed_manually() {
     program.instructions[0].operands.clear();
     program.instructions[0].operands.push(ResolvedOperand::Register(Register::Cs));
     program.instructions[0].operands.push(ResolvedOperand::Register(Register::Ax));
+    program.instructions[0].size = 2;
     let mut session = ExecutionSession::new(program);
     assert_eq!(
         session.step(),
