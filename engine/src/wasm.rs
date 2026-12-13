@@ -487,16 +487,21 @@ mod tests {
     use crate::wasm_helpers::read_result;
 
     fn assemble_source(source: &str) -> String {
+        // Start from a clean allocator but keep the session `engine_assemble`
+        // creates: `engine_reset_allocator` also drops it, so it is called
+        // before the call and not after.
+        engine_reset_allocator();
         let bytes = source.as_bytes();
         let pointer = engine_alloc(bytes.len());
-        // Safety: freshly allocated writable block; the result replaces the
-        // previous JSON buffer, so it is read and then released.
-        let json = unsafe {
+        assert!(!pointer.is_null(), "engine_alloc returned null");
+        // Safety: freshly allocated writable block; the result is read without
+        // freeing, then the source block is released.
+        unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
-            read_result(engine_assemble(pointer, bytes.len()))
-        };
-        engine_reset_allocator();
-        json
+            let json = read_result(engine_assemble(pointer, bytes.len()));
+            engine_dealloc(pointer, bytes.len());
+            json
+        }
     }
 
     #[test]

@@ -305,7 +305,16 @@ impl Cpu {
             return Err(RuntimeFault::ExecutionFinished);
         }
         let pipeline_before = self.pipeline.clone();
-        let (instruction, bytes) = self.fetch_instruction()?;
+        // A fetch fault (misaligned IP, IP inside data, IP outside the program)
+        // is as terminal for the CPU as an execution fault.
+        let (instruction, bytes) = match self.fetch_instruction() {
+            Ok(fetched) => fetched,
+            Err(fault) => {
+                self.status = CpuStatus::Faulted;
+                self.pipeline.stage = "faulted";
+                return Err(fault);
+            }
+        };
         self.memory.clear_changes();
         let registers_before = self.registers;
         let flags_before = self.flags;
