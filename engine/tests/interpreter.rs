@@ -61,10 +61,8 @@ fn stack_procedures_and_8086_sp_semantics() {
     let s = halted("PUSH AX\nCALL proc\nHLT\nproc: MOV BX, 7\nRET 2");
     assert_eq!(s.registers().bx, 7);
     assert_eq!(s.registers().sp, 0xfffe);
-    assert!(s
-        .history()
-        .iter()
-        .any(|step| !step.memory_changes.is_empty()));
+    let history = s.history();
+    assert!(history.iter().any(|step| !step.memory_changes.is_empty()));
 }
 #[test]
 fn dos_output_termination_and_reset() {

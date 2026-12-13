@@ -13,6 +13,12 @@ use assembly_engine::wasm::{
 };
 use assembly_engine::wasm_helpers::read_result;
 
+/// Read a length-prefixed result the way the browser does (without freeing).
+fn result(pointer: *mut u8) -> String {
+    // Safety: every call site passes a pointer returned by an export.
+    unsafe { read_result(pointer) }
+}
+
 /// Minimal JSON field reader, so the tests do not depend on a JSON crate.
 fn field<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let needle = format!("\"{key}\":");
@@ -37,7 +43,7 @@ fn assemble(source: &str) -> String {
     // Safety: `engine_alloc` reserved `bytes.len()` writable bytes.
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), pointer, bytes.len());
-        let json = read_result(engine_assemble(pointer, bytes.len()));
+        let json = result(engine_assemble(pointer, bytes.len()));
         engine_dealloc(pointer, bytes.len());
         json
     }
@@ -53,7 +59,7 @@ fn abi_version_is_v4() {
 #[test]
 fn module_loads_and_reports_supported_mnemonics() {
     engine_reset_allocator();
-    let json = read_result(engine_supported_mnemonics());
+    let json = result(engine_supported_mnemonics());
     assert!(json.contains("\"MOV\""), "{json}");
     assert!(json.contains("\"HLT\""), "{json}");
     assert!(json.contains("\"SHL\""), "{json}");
@@ -84,7 +90,7 @@ fn invalid_source_returns_real_diagnostics() {
     assert!(json.contains("\"code\":\"E2"), "{json}");
     assert_eq!(field(&json, "line"), Some("1"));
     // A failed assembly must not leave a session behind.
-    let state = read_result(engine_session_state());
+    let state = result(engine_session_state());
     assert!(state.contains("no-session"), "{state}");
 
     let json = assemble("MOV AX, NOPE");
@@ -102,7 +108,7 @@ fn invalid_source_returns_real_diagnostics() {
 fn valid_source_creates_a_ready_session() {
     engine_reset_allocator();
     assemble("MOV AX, 5\nHLT");
-    let state = read_result(engine_session_state());
+    let state = result(engine_session_state());
     assert_eq!(field(&state, "status"), Some("ready"), "{state}");
     assert_eq!(number(&state, "ip"), 0);
     assert_eq!(number(&state, "stepCount"), 0);
@@ -117,7 +123,7 @@ fn step_returns_the_actual_instruction_result() {
     engine_reset_allocator();
     assemble("MOV AX, 5\nADD AX, 10\nHLT");
 
-    let first = read_result(engine_step());
+    let first = result(engine_step());
     assert_eq!(number(&first, "ax"), 5);
     assert_eq!(number(&first, "ip"), 3);
     assert_eq!(field(&first, "status"), Some("running"));
@@ -132,7 +138,7 @@ fn step_returns_the_actual_instruction_result() {
         "{first}"
     );
 
-    let second = read_result(engine_step());
+    let second = result(engine_step());
     assert_eq!(number(&second, "ax"), 15);
     assert!(second.contains("\"ipBefore\":3,\"ipAfter\":7"), "{second}");
 }
@@ -141,7 +147,7 @@ fn step_returns_the_actual_instruction_result() {
 fn run_executes_multiple_instructions_and_halts() {
     engine_reset_allocator();
     assemble("MOV AX, 5\nMOV BX, 10\nADD AX, BX\nMOV CX, AX\nHLT");
-    let state = read_result(engine_run(100));
+    let state = result(engine_run(100));
     assert_eq!(field(&state, "status"), Some("halted"), "{state}");
     assert_eq!(number(&state, "ax"), 0x000F);
     assert_eq!(number(&state, "bx"), 0x000A);
@@ -154,7 +160,7 @@ fn run_executes_multiple_instructions_and_halts() {
 fn flags_match_the_rust_engine() {
     engine_reset_allocator();
     assemble("MOV AX, 0FFFFh\nADD AX, 1\nHLT");
-    let state = read_result(engine_run(100));
+    let state = result(engine_run(100));
     assert!(
         state.contains(
             "\"flags\":{\"cf\":true,\"pf\":true,\"af\":true,\"zf\":true,\"sf\":false,\"of\":false}"
@@ -167,11 +173,11 @@ fn flags_match_the_rust_engine() {
 fn memory_reads_return_actual_memory_values() {
     engine_reset_allocator();
     assemble("value: DW 1234h\nMOV AX, [value]\nHLT");
-    let window = read_result(engine_read_memory(0, 4));
+    let window = result(engine_read_memory(0, 4));
     assert!(window.contains("\"bytes\":[52,18,0,0]"), "{window}");
     assert_eq!(number(&window, "address"), 0);
     assert_eq!(number(&window, "memorySize"), 0x10_0000);
-    let state = read_result(engine_run(100));
+    let state = result(engine_run(100));
     assert_eq!(number(&state, "ax"), 0x1234);
 }
 
@@ -179,14 +185,14 @@ fn memory_reads_return_actual_memory_values() {
 fn runtime_faults_are_propagated_with_source_locations() {
     engine_reset_allocator();
     assemble("MOV AX, 1\nDIV BL");
-    let state = read_result(engine_run(10));
+    let state = result(engine_run(10));
     assert_eq!(field(&state, "status"), Some("faulted"), "{state}");
     assert_eq!(field(&state, "kind"), Some("division-error"), "{state}");
     assert!(state.contains("\"line\":{\"line\":2"), "{state}");
     assert_eq!(field(&state, "resumable"), Some("false"));
 
     // Faults are sticky.
-    let again = read_result(engine_step());
+    let again = result(engine_step());
     assert_eq!(field(&again, "status"), Some("faulted"), "{again}");
     assert_eq!(number(&again, "stepCount"), 1);
 }
@@ -195,16 +201,16 @@ fn runtime_faults_are_propagated_with_source_locations() {
 fn bounded_runs_pause_and_resume_through_the_boundary() {
     engine_reset_allocator();
     assemble("again: JMP again");
-    let state = read_result(engine_run(3));
+    let state = result(engine_run(3));
     assert_eq!(field(&state, "status"), Some("paused"), "{state}");
     assert_eq!(number(&state, "stepCount"), 3);
     assert_eq!(field(&state, "resumable"), Some("true"));
 
-    let stepped = read_result(engine_step());
+    let stepped = result(engine_step());
     assert_eq!(number(&stepped, "stepCount"), 4);
     assert_eq!(field(&stepped, "status"), Some("running"));
 
-    let continued = read_result(engine_run(2));
+    let continued = result(engine_run(2));
     assert_eq!(number(&continued, "stepCount"), 6);
     assert_eq!(field(&continued, "status"), Some("paused"));
 }
@@ -213,7 +219,7 @@ fn bounded_runs_pause_and_resume_through_the_boundary() {
 fn continue_runs_to_halt() {
     engine_reset_allocator();
     assemble("MOV CX, 3\nMOV AX, 0\nagain: INC AX\nLOOP again\nHLT");
-    let state = read_result(engine_continue());
+    let state = result(engine_continue());
     assert_eq!(field(&state, "status"), Some("halted"), "{state}");
     assert_eq!(number(&state, "ax"), 3);
     assert_eq!(number(&state, "cx"), 0);
@@ -223,8 +229,8 @@ fn continue_runs_to_halt() {
 fn reset_creates_a_clean_execution_state() {
     engine_reset_allocator();
     assemble("MOV AX, 5\nADD AX, 10\nHLT");
-    read_result(engine_run(2));
-    let state = read_result(engine_reset());
+    result(engine_run(2));
+    let state = result(engine_reset());
     assert_eq!(field(&state, "status"), Some("ready"), "{state}");
     assert_eq!(number(&state, "ax"), 0);
     assert_eq!(number(&state, "ip"), 0);
@@ -232,7 +238,7 @@ fn reset_creates_a_clean_execution_state() {
     assert_eq!(number(&state, "historyLength"), 0);
 
     // The program is still loaded, so it can run again.
-    let rerun = read_result(engine_run(100));
+    let rerun = result(engine_run(100));
     assert_eq!(number(&rerun, "ax"), 15);
     assert_eq!(field(&rerun, "status"), Some("halted"));
 }
@@ -241,8 +247,8 @@ fn reset_creates_a_clean_execution_state() {
 fn history_reports_bounded_step_records() {
     engine_reset_allocator();
     assemble("MOV AX, 5\nADD AX, 10\nHLT");
-    read_result(engine_run(100));
-    let history = read_result(engine_history());
+    result(engine_run(100));
+    let history = result(engine_history());
     assert_eq!(number(&history, "historyLimit"), 256);
     assert_eq!(number(&history, "droppedHistory"), 0);
     assert_eq!(history.matches("\"mnemonic\"").count(), 3);
@@ -257,7 +263,7 @@ fn history_reports_bounded_step_records() {
 fn memory_change_highlighting_is_available_for_history() {
     engine_reset_allocator();
     assemble("MOV WORD PTR [20h], 1234h\nHLT");
-    let state = read_result(engine_step());
+    let state = result(engine_step());
     assert!(
         state.contains("\"memoryChanges\":[{\"address\":32,\"before\":0,\"after\":52},{\"address\":33,\"before\":0,\"after\":18}]"),
         "{state}"
@@ -268,15 +274,15 @@ fn memory_change_highlighting_is_available_for_history() {
 fn history_limit_is_configurable_and_bounded() {
     engine_reset_allocator();
     assemble("again: JMP again");
-    let state = read_result(engine_run(20));
+    let state = result(engine_run(20));
     assert_eq!(number(&state, "historyLength"), 20);
-    let trimmed = read_result(engine_set_history_limit(8));
+    let trimmed = result(engine_set_history_limit(8));
     assert_eq!(number(&trimmed, "historyLimit"), 8);
     assert_eq!(number(&trimmed, "historyLength"), 8);
     assert!(number(&trimmed, "droppedHistory") >= 12);
-    let clamped = read_result(engine_set_history_limit(0));
+    let clamped = result(engine_set_history_limit(0));
     assert_eq!(number(&clamped, "historyLimit"), 1);
-    let clamped = read_result(engine_set_history_limit(99_999));
+    let clamped = result(engine_set_history_limit(99_999));
     assert_eq!(number(&clamped, "historyLimit"), 4096);
 }
 
@@ -284,9 +290,9 @@ fn history_limit_is_configurable_and_bounded() {
 fn clearing_a_session_is_reported() {
     engine_reset_allocator();
     assemble("MOV AX, 1\nHLT");
-    let cleared = read_result(engine_clear_session());
+    let cleared = result(engine_clear_session());
     assert!(cleared.contains("no-session"), "{cleared}");
-    let state = read_result(engine_session_state());
+    let state = result(engine_session_state());
     assert!(state.contains("no-session"), "{state}");
 }
 
@@ -299,9 +305,9 @@ fn the_boundary_does_not_leak_allocations() {
         } else {
             "NOPE"
         });
-        read_result(engine_session_state());
-        read_result(engine_read_memory(0, 32));
-        read_result(engine_history());
+        result(engine_session_state());
+        result(engine_read_memory(0, 32));
+        result(engine_history());
         assert!(
             engine_live_allocations() <= 1,
             "only the current result buffer may stay alive: {}",
@@ -317,13 +323,13 @@ fn encoding_is_non_mutating_and_reports_binary() {
     use assembly_engine::wasm::engine_encode;
     engine_reset_allocator();
     let _ = assemble("MOV AX, 1234h\nHLT");
-    let before = read_result(engine_session_state());
+    let before = result(engine_session_state());
     let source =
         b"MOV AX, 1234h\nMOV BX, AX\nADD AX, BX\nHLT\nvalue: DB 0ABh, 0CDh\nwordval: DW 1234h";
     let ptr = engine_alloc(source.len());
     let output = unsafe {
         std::ptr::copy_nonoverlapping(source.as_ptr(), ptr, source.len());
-        let output = read_result(engine_encode(ptr, source.len()));
+        let output = result(engine_encode(ptr, source.len()));
         engine_dealloc(ptr, source.len());
         output
     };
@@ -331,6 +337,6 @@ fn encoding_is_non_mutating_and_reports_binary() {
         output.contains("\"hex\":\"B8341289C301D8F4ABCD3412\""),
         "{output}"
     );
-    assert_eq!(before, read_result(engine_session_state()));
+    assert_eq!(before, result(engine_session_state()));
     engine_reset_allocator();
 }

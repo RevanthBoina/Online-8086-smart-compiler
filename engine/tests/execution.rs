@@ -454,8 +454,8 @@ fn history_is_bounded_and_counts_dropped_records() {
     assert_eq!(session.history_len(), 4);
     assert_eq!(session.dropped_history(), 6);
     // The retained window is the most recent instructions.
-    let addresses: Vec<u16> = session
-        .history()
+    let history = session.history();
+    let addresses: Vec<u16> = history
         .iter()
         .map(|record| record.address)
         .collect();
@@ -587,8 +587,8 @@ fn applying_edits_to_a_halted_program_still_works() {
 fn patched_instructions_are_flagged_in_the_step_record() {
     let mut session = start("MOV BYTE PTR [target+1], 9\ntarget: MOV CL, 1\nHLT");
     session.run(3);
-    let patched = session
-        .history()
+    let history = session.history();
+    let patched = history
         .iter()
         .find(|record| record.instruction.mnemonic == Mnemonic::Mov && record.address == 5)
         .expect("the patched MOV");
