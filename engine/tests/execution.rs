@@ -199,7 +199,9 @@ fn reserved_data_is_zero_filled() {
     assert_eq!(session.memory().read_byte(0, 0), 1);
     assert_eq!(session.memory().read_byte(0, 1), 0);
     assert_eq!(session.memory().read_byte(0, 2), 2);
-    assert_eq!(session.memory().read_byte(0, 3), 0);
+    // The HLT that follows the declaration occupies offset 3.
+    assert_eq!(session.memory().read_byte(0, 3), 0xf4);
+    assert_eq!(session.memory().read_byte(0, 4), 0);
 }
 
 #[test]
@@ -343,6 +345,7 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
     assert_eq!(second.registers_before, second.registers_after);
     assert_eq!(second.memory_changes.len(), 2);
     assert_eq!(second.memory_changes[0].address, 0x20);
+    // Nothing was loaded at 0x20, so the store's "before" value is zero.
     assert_eq!(second.memory_changes[0].before, 0);
     assert_eq!(second.memory_changes[0].after, 0x34);
     assert_eq!(second.memory_changes[1].address, 0x21);
@@ -524,7 +527,7 @@ fn jumping_into_the_middle_of_an_instruction_faults() {
     assert!(fault.message().contains("inside the instruction"));
 
     // Landing on a data declaration is reported separately.
-    let mut session = start("JMP 2\nvalue: DB 1");
+    let mut session = start("JMP 3\nvalue: DB 1");
     session.step().expect("the jump executes");
     let fault = session.step().unwrap_err();
     assert_eq!(fault.kind(), "instruction-pointer-in-data");
