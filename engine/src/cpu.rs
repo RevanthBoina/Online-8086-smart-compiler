@@ -459,47 +459,42 @@ mod tests {
     }
 
     #[test]
-    fn an_instruction_that_runs_past_the_image_faults_as_truncated() {
-        // Zeroed memory after the loaded image makes the decoder wait for bytes
-        // that are not part of the program; that is a truncated instruction,
-        // not one of the loaded ones.
+    fn an_address_past_the_loaded_image_is_not_an_instruction() {
+        // Nothing is invented from the zeroed bytes after the program: an IP
+        // that no instruction starts at is reported as such.
         let mut cpu = cpu("NOP\nHLT");
-        cpu.image.bytes.push(0xb8); // a MOV AX, imm16 with its immediate missing
-        let truncated = crate::encoder::EncodedInstruction {
-            address: 2,
-            span: Span::new(0, 1, 1, 0),
-            mnemonic: Mnemonic::Mov,
-            bytes: vec![0xb8],
-            modrm_offset: None,
-            fields: Vec::new(),
-        };
-        cpu.image.instructions.push(truncated);
-        cpu.memory.write_physical_byte(2, 0xb8);
-        cpu.ip = 2;
-        let fault = cpu.step().expect_err("past the end of the image");
-        assert_eq!(fault.kind(), "truncated-instruction");
+        cpu.ip = 0x40;
+        let fault = cpu.step().expect_err("nothing is loaded at 0x40");
+        assert_eq!(fault.kind(), "invalid-instruction-pointer");
         assert_eq!(cpu.status, CpuStatus::Faulted);
     }
 
     #[test]
-    fn a_write_to_a_later_instruction_takes_effect_after_the_fetch_window() {
-        // MOV BYTE PTR [patch+1], 9 rewrites the low immediate byte of
-        // `patch: MOV AL, 1`. The queue had already fetched the original byte,
-        // so the first execution still yields 1; re-running from the top after
-        // a reset sees the patched byte only if it is re-fetched.
-        let mut cpu = cpu("MOV BYTE PTR [patch+1], 9\npatch: MOV AL, 1\nHLT");
-        // Step 1 stores the patched byte.
-        cpu.step().expect("store");
-        // The store is five bytes (C6 06 lo hi 09), so `patch: MOV AL, 1` is
-        // B0 01 at offsets 5 and 6: the patched byte is its immediate.
-        assert_eq!(cpu.memory.read_byte(0, 6), 9);
-        // The bytes were already queued, so the instruction executes unchanged.
-        cpu.step().expect("patched instruction");
-        assert_eq!(cpu.registers.ax, 1);
-        // A fresh fetch of the same address decodes the patched byte.
-        cpu.ip = 5;
-        cpu.pipeline.queue.flush(0, 5);
-        cpu.step().expect("re-fetch");
-        assert_eq!(cpu.registers.ax, 9);
+    fn self_modifying_code_sees_the_prefetch_window() {
+        // The BIU holds up to six bytes, so what the store changes decides
+        // whether the next instruction runs the old bytes or the new ones.
+
+        // The immediate of `patch: MOV AL, 1` at offset 6 is outside the six
+        // bytes fetched for the store, so it is read after the write: AL = 9.
+        let mut late = cpu("MOV BYTE PTR [patch+1], 9\npatch: MOV AL, 1\nHLT");
+        late.step().expect("store");
+        assert_eq!(late.memory.read_byte(0, 6), 9);
+        late.step().expect("patched instruction");
+        assert_eq!(late.registers.ax, 9);
+
+        // The opcode at offset 5 was already queued, so rewriting it with the
+        // same-length `MOV CL, imm8` does not change the instruction in flight.
+        let mut early = cpu("MOV BYTE PTR [patch], 0B1h\npatch: MOV AL, 1\nHLT");
+        early.step().expect("store");
+        assert_eq!(early.memory.read_byte(0, 5), 0xb1);
+        early.step().expect("prefetched instruction");
+        assert_eq!(early.registers.ax, 1);
+        assert_eq!(early.registers.cx, 0);
+
+        // A fresh fetch of the same address decodes the patched opcode.
+        early.ip = 5;
+        early.pipeline.queue.flush(0, 5);
+        early.step().expect("re-fetch");
+        assert_eq!(early.registers.cx & 0xff, 1);
     }
 }

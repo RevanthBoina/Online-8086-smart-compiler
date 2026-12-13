@@ -83,23 +83,22 @@ impl Parser<'_> {
         // `count DB 10` is a label without its colon. Recovery keeps going: the
         // label is defined and the statement after it is parsed, so the rest of
         // the program (and the rest of its diagnostics) is still checked.
-        if Mnemonic::from_name(word).is_none()
+        let looks_like_a_label = Mnemonic::from_name(word).is_none()
             && DataDirective::from_name(word).is_none()
             && !is_unsupported_directive(word)
-        {
-            if self.following_statement_supports_label() {
-                self.diagnostics.push(Diagnostic::error(
-                    codes::INVALID_LABEL,
-                    format!("expected ':' after label '{word}'"),
-                    first.span,
-                ));
-                if !crate::instruction::is_reserved_name(word) {
-                    self.items.push(Item { kind: ItemKind::Label(word.clone()), span: first.span });
-                }
-                self.advance();
-                self.parse_line();
-                return;
+            && self.following_statement_supports_label();
+        if looks_like_a_label {
+            self.diagnostics.push(Diagnostic::error(
+                codes::INVALID_LABEL,
+                format!("expected ':' after label '{word}'"),
+                first.span,
+            ));
+            if !crate::instruction::is_reserved_name(word) {
+                self.items.push(Item { kind: ItemKind::Label(word.clone()), span: first.span });
             }
+            self.advance();
+            self.parse_line();
+            return;
         }
 
         let recovered = if DataDirective::from_name(word).is_some() {
