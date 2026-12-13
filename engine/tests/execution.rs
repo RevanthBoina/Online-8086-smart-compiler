@@ -351,6 +351,17 @@ fn step_records_capture_registers_flags_ip_and_memory_changes() {
     assert_eq!(second.memory_changes[1].address, 0x21);
     assert_eq!(second.memory_changes[1].after, 0x12);
 
+    // The program is three instructions long, so HLT sits at offset 7; IP 9 is
+    // past the end of the image rather than the start of an instruction.
+    let fault = session.step().unwrap_err();
+    assert_eq!(fault.kind(), "truncated-instruction");
+    assert_eq!(session.status(), ExecutionStatus::Faulted);
+}
+
+#[test]
+fn a_halt_at_the_end_of_the_program_stops_execution() {
+    let mut session = start("MOV AX, 1\nHLT");
+    session.step().unwrap();
     assert_eq!(session.step().unwrap().instruction.mnemonic, Mnemonic::Hlt);
     assert_eq!(session.status(), ExecutionStatus::Halted);
     assert!(session.fault().is_none());

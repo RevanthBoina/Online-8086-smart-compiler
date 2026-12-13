@@ -213,7 +213,6 @@ impl Cpu {
         let Some(index) = self.instruction_index(ip) else {
             return Err(self.boundary_fault(ip));
         };
-        self.patched = false;
         if self.pipeline.queue.fetch_segment != self.registers.cs
             || self.pipeline.queue.entries.front().is_some_and(|entry| entry.ip != ip)
         {
@@ -221,10 +220,13 @@ impl Cpu {
         }
         self.fill_queue();
 
-        // Where the loaded image ends: past it, memory is zeroed and the
-        // decoder will never finish, which is a truncated instruction rather
-        // than an invalid one.
-        let image_end = u32::from(self.image.origin) + self.image.bytes.len() as u32;
+        // The code region and the end of the loaded image. Reaching a data
+        // range from code is not a malformed encoding: the instruction runs into
+        // program data and is reported as such.
+        let code_start = u32::from(self.image.origin);
+        let code_end = code_start + self.image.code_size;
+        let image_end = code_start + self.image.bytes.len() as u32;
+        self.patched = false;
         let mut bytes = Vec::with_capacity(MAX_INSTRUCTION_BYTES);
         let decoded = loop {
             if bytes.len() >= MAX_INSTRUCTION_BYTES {
@@ -239,17 +241,20 @@ impl Cpu {
             match decode(&bytes, ip) {
                 Ok(decoded) => break decoded,
                 Err(DecodeError::Truncated { .. }) => {
-                    // Only a truncation at the very end of the loaded image is
-                    // a property of the program; anywhere else the zeroed byte
-                    // after it is simply not a valid instruction.
-                    let consumed = u32::from(ip) + bytes.len() as u32;
-                    if consumed >= image_end && image_end < 0x1_0000 {
+                    // An instruction may not run past the code it belongs to:
+                    // either it reaches declared data or the end of the image.
+                    let offset = u32::from(ip) + bytes.len() as u32 - 1;
+                    if offset >= code_end {
+                        if offset < image_end {
+                            return Err(RuntimeFault::InstructionPointerInData {
+                                ip,
+                                location: None,
+                            });
+                        }
                         return Err(RuntimeFault::execution_error(
                             ip,
                             "truncated-instruction",
-                            format!(
-                                "the instruction at {ip:#06X} runs past the end of the loaded program"
-                            ),
+                            format!("the instruction at {ip:#06X} runs past the end of the program"),
                         ));
                     }
                     continue;
