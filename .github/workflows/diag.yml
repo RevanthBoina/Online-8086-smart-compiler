@@ -40,7 +40,7 @@ jobs:
           import re, pathlib
           raw = pathlib.Path('/tmp/report.log').read_text(errors='replace')
           text = re.sub(r'\x1b\[[0-9;]*m', '', raw)
-          keep = [l for l in text.splitlines() if re.search(r'(error|warning)(\[|:)|^test result|FAIL |^failures:|^---- |_status=|^== |panicked at', l)]
+          keep = [l for l in text.splitlines() if re.search(r'(error|warning)(\[|:)|^test result|FAIL |^failures:|^---- |_status=|^== |panicked at|assertion|left:|right:|test wasm|test cpu|test assembler|test decoder|test encoder|test execution|test interpreter|test image_load|test abi', l)]
           for l in keep[:70]:
               print('::error::S ' + l.replace('%', '%25').replace('\r', ' ')[:300])
           PY
