@@ -27,7 +27,7 @@ jobs:
           cargo fmt --all -- --check >> /tmp/report.log 2>&1
           echo "fmt_status=$?" >> /tmp/report.log
           echo "== clippy" >> /tmp/report.log
-          cargo clippy --workspace --all-targets -- -D warnings >> /tmp/report.log 2>&1
+          cargo clippy --workspace --all-targets --message-format short -- -D warnings >> /tmp/report.log 2>&1
           echo "clippy_status=$?" >> /tmp/report.log
           echo "== test" >> /tmp/report.log
           cargo test --workspace >> /tmp/report.log 2>&1

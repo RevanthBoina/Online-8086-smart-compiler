@@ -571,9 +571,9 @@ fn resolve_width(instruction: &Instruction, memory_message: &str) -> Result<Size
             .size
             .ok_or_else(|| fail(codes::AMBIGUOUS_SIZE, memory_message, memory.span)),
         // Rejected (MOV) or impossible after the checks above (ALU).
-        (Operand::Immediate(_), _) | (Operand::Memory(_), Operand::Memory(_)) => unreachable!(
-            "operand shapes are validated before the width is resolved"
-        ),
+        (Operand::Immediate(_), _) | (Operand::Memory(_), Operand::Memory(_)) => {
+            unreachable!("operand shapes are validated before the width is resolved")
+        }
     }
 }
 
