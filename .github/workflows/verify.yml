@@ -25,13 +25,37 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install frontend dependencies
+        id: deps
         run: npm ci
       - name: Formatting
-        run: cargo fmt --all -- --check
+        run: |
+          set -o pipefail
+          if ! out=$(cargo fmt --all -- --check 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | head -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=rustfmt::$msg"
+            exit 1
+          fi
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        if: always() && steps.deps.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! out=$(cargo clippy --workspace --all-targets -- -D warnings 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=clippy::$msg"
+            exit 1
+          fi
       - name: Rust tests
-        run: cargo test --workspace
+        if: always() && steps.deps.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! out=$(cargo test --workspace 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=cargo-test::$msg"
+            exit 1
+          fi
       - name: Build engine WASM
         run: npm run build:wasm
       - name: Frontend tests
