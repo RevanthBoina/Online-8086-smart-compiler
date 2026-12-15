@@ -1190,6 +1190,79 @@ input[type="range"] {
 }
 .current-instruction-glyph { background: var(--accent); opacity: 0.85; }
 
+/* Pipeline and console panels -------------------------------------------- */
+.pipeline-body { display: flex; flex-direction: column; gap: 10px; }
+.pipeline-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.pipeline-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.pipeline-fact dt {
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.pipeline-fact dd { font-size: var(--fs-sm); color: var(--text); word-break: break-word; }
+.queue-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.queue-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+}
+.queue-slot.filled { border-color: var(--accent-line); background: var(--accent-soft); }
+.queue-slot.empty { opacity: 0.65; }
+.queue-index { color: var(--muted); font-size: var(--fs-micro); font-weight: 600; }
+.queue-byte { font-size: 13px; color: var(--text); }
+.queue-addr, .queue-phys { font-size: var(--fs-micro); color: var(--text-2); }
+.pipeline-events { display: flex; flex-direction: column; gap: 6px; }
+.pipeline-event {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font-size: var(--fs-xs);
+}
+.pipeline-event dt { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: var(--fs-micro); }
+.pipeline-event dd { color: var(--text-2); word-break: break-word; }
+
+.console-input-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.console-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.console-input-row input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+
 /* --------------------------------------------------------------------------
    Responsive
    -------------------------------------------------------------------------- */

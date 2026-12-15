@@ -6,10 +6,12 @@ import { Controls, ExecutionOptions } from './components/Controls';
 import { InstructionManual } from './components/InstructionManual';
 import { RegisterPanel } from './components/RegisterPanel';
 import { FlagsPanel } from './components/FlagsPanel';
+import { PipelinePanel } from './components/PipelinePanel';
 import { MemoryPanel } from './components/MemoryPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { HistoryPanel } from './components/HistoryPanel';
 import { MachinePanel } from './components/MachinePanel';
+import { ConsolePanel } from './components/ConsolePanel';
 import type { MachineImage, SourceValue } from './engine';
 import { ValueInspector } from './components/ValueInspector';
 import { examples } from './examples';
@@ -251,6 +253,11 @@ export default function App() {
         </div>
         <div className="strip-actions">
           {compiler.error && <span className="compatibility-error" role="alert">{compiler.error}</span>}
+          {compiler.waitingForInput && panel !== 'Output' && (
+            <button type="button" className="btn primary tiny" onClick={() => setPanel('Output')}>
+              Input required · Open output
+            </button>
+          )}
           {!panel && <button type="button" className="btn tiny" onClick={() => setPanel('CPU')} aria-expanded={false}>Inspector</button>}
           {(errorCount > 0 || compiler.runtimeFault || compiler.error) && <button type="button" className="btn tiny error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}
         </div>
@@ -327,21 +334,16 @@ export default function App() {
             <button type="button" className="btn tiny ghost" onClick={() => setPanel(null)} aria-label="Close inspector">Close ✕</button>
           </div>
           <nav className="inspector-tabs" aria-label="Inspector views">
-            {['CPU', 'Flags', 'Memory', 'History', 'Machine', 'Output', 'Diagnostics'].map(name => <button key={name} type="button" className="btn" aria-pressed={panel === name} onClick={() => setPanel(name)}>{name}</button>)}
+            {['CPU', 'Flags', 'Pipeline', 'Memory', 'History', 'Machine', 'Output', 'Diagnostics'].map(name => <button key={name} type="button" className="btn" aria-pressed={panel === name} onClick={() => setPanel(name)}>{name}</button>)}
           </nav>
           <div className="inspector-content">
             {panel === 'CPU' && <RegisterPanel registers={registers} changed={changedRegisters} ip={compiler.session?.ip ?? 0} ipChanged={ipChanged} />}
             {panel === 'Flags' && <FlagsPanel flags={compiler.session?.flags ?? null} changed={changedFlags} />}
+            {panel === 'Pipeline' && <PipelinePanel pipeline={compiler.session?.pipeline ?? null} cs={registers?.cs ?? 0} ip={compiler.session?.ip ?? 0} status={compiler.session?.status ?? 'no program'} />}
             {panel === 'Memory' && <MemoryPanel memory={compiler.memory} memoryAddress={compiler.memoryAddress} changed={compiler.changedAddresses} onNavigate={compiler.goToMemory} onPage={compiler.pageMemory} hasSession={Boolean(compiler.session)} />}
             {panel === 'History' && <HistoryPanel history={compiler.history} limit={compiler.historyLimit} dropped={compiler.session?.droppedHistory ?? 0} onLimit={compiler.setHistoryLimit} onSelect={jumpTo} status={compiler.session?.status ?? 'no program'} revision={compiler.session?.revision ?? 0} dirty={compiler.dirty} />}
             {panel === 'Machine' && <MachinePanel image={machine?.image ?? null} stale={Boolean(machine && machine.source !== compiler.source)} error={machineError} onRefresh={refreshMachine} onSelect={jumpTo} />}
-            {panel === 'Output' && <section className="panel output-panel" aria-label="Program output">
-              <div className="panel-heading">
-                <div className="panel-title"><strong>Output</strong><span className="tag">DOS</span></div>
-                <span className="panel-meta">{compiler.session?.output ? `${compiler.session.output.length} chars` : 'empty'}</span>
-              </div>
-              <pre className="output">{compiler.session?.output || 'No output yet.'}</pre>
-            </section>}
+            {panel === 'Output' && <ConsolePanel output={compiler.session?.output ?? ''} pendingInput={compiler.session?.pendingInput ?? null} waitingForInput={compiler.waitingForInput} canSubmit={compiler.canSubmitInput} onSubmitInput={compiler.submitInput} />}
             {panel === 'Diagnostics' && <DiagnosticsPanel report={compiler.report} fault={compiler.runtimeFault} busy={compiler.busy} error={compiler.error} onSelect={jumpTo} />}
           </div>
         </aside>}

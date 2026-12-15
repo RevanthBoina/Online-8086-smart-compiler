@@ -17,48 +17,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build the compiler for GitHub Pages
+  verify:
+    name: Verify and build the compiler
+    uses: ./.github/workflows/verify.yml
+    with:
+      upload-dist: true
+
+  package:
+    name: Prepare GitHub Pages artifact
+    needs: verify
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      - name: Install the Rust toolchain and WASM target
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download the verified build artifact
+        uses: actions/download-artifact@v4
         with:
-          toolchain: 1.88.0
-          targets: wasm32-unknown-unknown
-
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install Node dependencies
-        run: npm ci
-
-      - name: Build the Rust WASM module
-        run: npm run build:wasm
-
-      - name: Production frontend build
-        run: npm run build
-        env:
-          # The repository's real Pages project path. Do not rename.
-          VITE_BASE: /Online-8086-smart-compiler/
-
-      - name: Check the deployable output
-        run: |
-          set -euo pipefail
-          test -f dist/compile/index.html
-          test -f dist/index.html
-          test -f dist/404.html
-          test -f dist/engine.wasm
-          test -f dist/engine-asset.txt
-          test -f dist/.nojekyll
-          grep -q '/Online-8086-smart-compiler/assets/' dist/compile/index.html
-          grep -q 'compile/' dist/index.html
+          name: verified-dist
+          path: dist
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -70,7 +44,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: build
+    needs: package
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -5,10 +5,10 @@
 //! 20-bit truncation: writing a word at offset `FFFFh` places its second byte
 //! at offset `0000h` of the same segment.
 //!
-//! Memory starts zeroed. Program data is copied in by [`Memory::load_program`];
-//! reserved (`?`) data bytes and all addresses outside declared data remain
-//! zero. Code is not copied into memory because the engine executes the
-//! assembled IR directly.
+//! Memory starts zeroed. Encoded code and data are copied in by
+//! [`Memory::load_encoded_image`]; reserved (`?`) data bytes and all addresses
+//! outside the loaded image remain zero. [`Memory::load_program`] remains for
+//! unencodable manually constructed IR.
 
 use crate::encoder::EncodedProgram;
 use crate::instruction::{AssembledProgram, ResolvedDataValue};
@@ -88,9 +88,8 @@ impl Memory {
         (((segment as u32) << 4).wrapping_add(offset as u32)) & ADDRESS_MASK
     }
 
-    /// Load a validated flat image at its segment-relative origin without
-    /// recording setup as executed writes. The existing data-only loader remains
-    /// in use until instruction fetch is switched to the decoder.
+    /// Load a validated flat image (code and data) at its segment-relative
+    /// origin without recording setup as executed writes.
     pub fn load_encoded_image(
         &mut self,
         image: &EncodedProgram,
@@ -144,7 +143,7 @@ impl Memory {
         self.changes.clear();
     }
 
-    fn write_raw(&mut self, address: u32, value: u8) {
+    pub(crate) fn write_raw(&mut self, address: u32, value: u8) {
         self.bytes[(address & ADDRESS_MASK) as usize] = value;
     }
 

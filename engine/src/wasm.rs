@@ -216,15 +216,16 @@ pub extern "C" fn engine_hard_step_limit() -> u32 {
 // JSON commands
 // ---------------------------------------------------------------------------
 
-/// Read UTF-8 source from a host allocation.
+/// Read raw bytes from a host allocation.
 ///
 /// # Safety
-/// `pointer` must come from [`engine_alloc`] with the same `length`.
-unsafe fn read_source(pointer: *const u8, length: usize) -> Option<String> {
-    if pointer.is_null() {
-        return None;
+/// `pointer` must come from [`engine_alloc`] with the same `length`, except
+/// when `pointer` is null and `length` is zero (empty input).
+unsafe fn read_bytes(pointer: *const u8, length: usize) -> Option<Vec<u8>> {
+    if length == 0 {
+        return pointer.is_null().then(Vec::new);
     }
-    if length > MAX_SOURCE_BYTES {
+    if pointer.is_null() || length > MAX_SOURCE_BYTES {
         return None;
     }
     if !BUFFERS.with(|buffers| {
@@ -236,8 +237,19 @@ unsafe fn read_source(pointer: *const u8, length: usize) -> Option<String> {
         return None;
     }
     // Safety: the registry confirms this exact live allocation.
-    let bytes = std::slice::from_raw_parts(pointer, length);
-    std::str::from_utf8(bytes).ok().map(|text| text.to_string())
+    Some(std::slice::from_raw_parts(pointer, length).to_vec())
+}
+
+/// Read UTF-8 source from a host allocation.
+///
+/// # Safety
+/// `pointer` must come from [`engine_alloc`] with the same `length`.
+unsafe fn read_source(pointer: *const u8, length: usize) -> Option<String> {
+    if pointer.is_null() || length == 0 {
+        return None;
+    }
+    let bytes = read_bytes(pointer, length)?;
+    String::from_utf8(bytes).ok()
 }
 
 /// Assemble `length` bytes of UTF-8 source and start a fresh session.
@@ -323,8 +335,35 @@ pub extern "C" fn engine_session_state() -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn engine_step() -> *mut u8 {
     let outcome = with_session(|session| {
-        let _ = session.step();
+        let _ = session.step_outcome();
         serialize::session_json(session)
+    });
+    match outcome {
+        Some(payload) => store_result(payload),
+        None => store_result(no_session_json()),
+    }
+}
+
+/// Submit keyboard input bytes for a pending DOS INT 21h input request.
+///
+/// # Safety
+/// `pointer`/`length` must describe a live [`engine_alloc`] block, or be
+/// `(null, 0)` for empty input (e.g. an empty buffered line).
+#[no_mangle]
+pub unsafe extern "C" fn engine_submit_input(pointer: *const u8, length: usize) -> *mut u8 {
+    let Some(bytes) = read_bytes(pointer, length) else {
+        return error_result("input must be read from engine_alloc memory");
+    };
+    let outcome = with_session(|session| match session.submit_input(&bytes) {
+        Ok(_) => serialize::session_json(session),
+        Err(error) => {
+            let mut json = serialize::JsonWriter::new();
+            json.raw("{");
+            json.key("kind").string(error.kind()).raw(",");
+            json.key("message").string(&error.message());
+            json.raw("}");
+            json.finish()
+        }
     });
     match outcome {
         Some(payload) => store_result(payload),
@@ -534,7 +573,7 @@ mod tests {
     fn memory_reads_are_bounded() {
         assemble_source("value: DB 1, 2, 3\nHLT");
         let window = read_result(engine_read_memory(0, 8));
-        assert!(window.contains("\"bytes\":[1,2,3,0,0,0,0,0]"), "{window}");
+        assert!(window.contains("\"bytes\":[1,2,3,244,0,0,0,0]"), "{window}");
         let clamped = read_result(engine_read_memory(0, 999_999));
         assert!(clamped.contains("\"length\":4096"), "{clamped}");
     }

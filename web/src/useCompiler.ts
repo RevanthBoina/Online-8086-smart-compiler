@@ -63,9 +63,11 @@ export function useCompiler() {
   const engineRef = useRef<Engine | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const generation = useRef(0);
+  const resumeAfterInputRef = useRef(false);
   const [running, setRunning] = useState(false);
   const cancelRun = useCallback(() => {
     generation.current++;
+    resumeAfterInputRef.current = false;
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     timerRef.current = null;
     setRunning(false);
@@ -132,7 +134,11 @@ export function useCompiler() {
   const applySession = useCallback(
     (next: SessionState) => {
       setSession(next);
-      setHighlightAddress(next.lastStep && !dirtyRef.current && next.lastStep.revision === next.revision ? next.lastStep.line : null);
+      setHighlightAddress(
+        next.lastStep && !dirtyRef.current && next.lastStep.revision === next.revision && next.lastStep.line > 0
+          ? next.lastStep.line
+          : null,
+      );
       refreshMemory(memoryAddress, next.lastStep?.memoryChanges ?? []);
       syncHistory(next.historyLength);
     },
@@ -186,7 +192,8 @@ export function useCompiler() {
 
   const step = useCallback(() => {
     const active = engineRef.current;
-    if (!active || !session?.resumable || dirty) return;
+    if (!active || !session?.resumable || session.status === 'waiting-for-input' || dirty) return;
+    resumeAfterInputRef.current = false;
     setBusy(true);
     setError(null);
     try {
@@ -196,10 +203,11 @@ export function useCompiler() {
     } finally {
       setBusy(false);
     }
-  }, [applySession, dirty, session?.resumable]);
+  }, [applySession, dirty, session?.resumable, session?.status]);
 
   const startBatches = useCallback((active: Engine) => {
     const token = ++generation.current;
+    resumeAfterInputRef.current = false;
     setRunning(true);
     setError(null);
     const schedule = () => {
@@ -212,10 +220,15 @@ export function useCompiler() {
       try {
         const next = active.run(count);
         applySession(next);
-        if (next.resumable) schedule();
+        if (next.status === 'waiting-for-input') {
+          timerRef.current = null;
+          resumeAfterInputRef.current = true;
+          setRunning(false);
+        } else if (next.resumable) schedule();
         else { timerRef.current = null; setRunning(false); }
       } catch (failure) {
         setError(describeError(failure).message);
+        resumeAfterInputRef.current = false;
         setRunning(false);
       }
     };
@@ -223,25 +236,46 @@ export function useCompiler() {
   }, [applySession]);
   const run = useCallback(() => {
     const active = engineRef.current;
-    if (!active || !session?.resumable || running || dirty) return;
+    if (!active || !session?.resumable || session.status === 'waiting-for-input' || running || dirty) return;
     startBatches(active);
-  }, [dirty, running, session?.resumable, startBatches]);
+  }, [dirty, running, session?.resumable, session?.status, startBatches]);
   const continueRunning = run;
   const pause = cancelRun;
+
+  const submitInput = useCallback((value: string) => {
+    const active = engineRef.current;
+    if (!active || session?.status !== 'waiting-for-input' || dirty) return;
+    const shouldResume = resumeAfterInputRef.current;
+    resumeAfterInputRef.current = false;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = active.submitInput(value);
+      applySession(next);
+      if (shouldResume && next.resumable && next.status !== 'waiting-for-input' && !dirtyRef.current) {
+        startBatches(active);
+      }
+    } catch (failure) {
+      resumeAfterInputRef.current = shouldResume;
+      setError(describeError(failure).message);
+    } finally {
+      setBusy(false);
+    }
+  }, [applySession, dirty, session?.status, startBatches]);
 
   const stepBack = useCallback(() => {
     cancelRun();
     const active = engineRef.current;
-    if (!active || !session?.historyLength) return;
+    if (!active || (!session?.historyLength && session?.status !== 'waiting-for-input')) return;
     try {
-      const changes = history.at(-1)?.memoryChanges ?? [];
+      const changes = session.status === 'waiting-for-input' ? [] : (history.at(-1)?.memoryChanges ?? []);
       const next = active.stepBack();
       applySession(next);
       refreshMemory(memoryAddress, changes);
       setChangedAddresses(changes.map(change => change.address));
       setError(null);
     } catch (failure) { setError(describeError(failure).message); }
-  }, [applySession, cancelRun, history, memoryAddress, refreshMemory, session?.historyLength]);
+  }, [applySession, cancelRun, history, memoryAddress, refreshMemory, session?.historyLength, session?.status]);
 
   const applyChanges = useCallback(() => {
     cancelRun();
@@ -310,19 +344,23 @@ export function useCompiler() {
 
   const diagnostics: Diagnostic[] = report?.diagnostics ?? [];
   const runtimeFault = session?.fault ?? null;
+  const waitingForInput = session?.status === 'waiting-for-input';
   const canAssemble = Boolean(engine) && !busy;
-  const canStep = Boolean(session?.resumable) && !busy && !running && !dirty;
+  const canStep = Boolean(session?.resumable) && !waitingForInput && !busy && !running && !dirty;
   const canRun = canStep;
   const canContinue = canStep;
   const canReset = Boolean(session) && !busy;
+  const canSubmitInput = waitingForInput && !busy && !dirty;
 
   return {
     connection,
     engine,
     source,
-    dirty, speed, setSpeed, stepBack, applyChanges,
-    canStepBack: Boolean(session?.historyLength) && !busy && !running,
-    canApply: Boolean(session) && dirty && !busy && !running,
+    dirty, speed, setSpeed, stepBack, applyChanges, submitInput,
+    canStepBack: (Boolean(session?.historyLength) || waitingForInput) && !busy && !running,
+    canApply: Boolean(session) && dirty && !busy && !running && !waitingForInput,
+    waitingForInput,
+    canSubmitInput,
     setSource: loadSource,
     fileName,
     report,

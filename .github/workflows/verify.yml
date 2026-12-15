@@ -1,0 +1,77 @@
+name: Verify
+
+on:
+  workflow_call:
+    inputs:
+      upload-dist:
+        description: Upload the verified dist/ directory as an artifact for deployment
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  verify:
+    name: Verify compiler
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace
+      - name: Build engine WASM
+        run: npm run build:wasm
+      - name: Frontend tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+        env:
+          # The repository's real Pages project path. Do not rename.
+          VITE_BASE: /Online-8086-smart-compiler/
+      - name: Check the deployable output
+        run: |
+          set -euo pipefail
+          test -f dist/compile/index.html
+          test -f dist/index.html
+          test -f dist/404.html
+          test -f dist/engine.wasm
+          test -f dist/engine-asset.txt
+          test -f dist/.nojekyll
+          grep -q '/Online-8086-smart-compiler/assets/' dist/compile/index.html
+          grep -q 'compile/' dist/index.html
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Serve the production bundle
+        run: |
+          npx vite preview --host 127.0.0.1 --port 4173 --strictPort > preview.log 2>&1 &
+          npx wait-on --timeout 60000 http://127.0.0.1:4173/Online-8086-smart-compiler/
+      - name: Browser tests
+        run: npx playwright test
+        env:
+          CI: "1"
+          E2E_TARGET: built
+          E2E_EXTERNAL_SERVER: "1"
+      - name: Playwright failure report
+        if: failure()
+        run: node scripts/report-e2e.mjs
+      - name: Upload verified build artifact
+        if: inputs.upload-dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-dist
+          path: dist
+          retention-days: 1
+          include-hidden-files: true
