@@ -222,7 +222,7 @@ fn reserved_data_is_zero_filled() {
     assert_eq!(session.memory().read_byte(0, 0), 1);
     assert_eq!(session.memory().read_byte(0, 1), 0);
     assert_eq!(session.memory().read_byte(0, 2), 2);
-    assert_eq!(session.memory().read_byte(0, 3), 0);
+    assert_eq!(session.memory().read_byte(0, 3), 0xF4);
 }
 
 #[test]

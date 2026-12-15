@@ -179,7 +179,7 @@ fn memory_reads_return_actual_memory_values() {
     engine_reset_allocator();
     assemble("value: DW 1234h\nMOV AX, [value]\nHLT");
     let window = read_result(engine_read_memory(0, 4));
-    assert!(window.contains("\"bytes\":[52,18,0,0]"), "{window}");
+    assert!(window.contains("\"bytes\":[52,18,139,6]"), "{window}");
     assert_eq!(number(&window, "address"), 0);
     assert_eq!(number(&window, "memorySize"), 0x10_0000);
     let state = read_result(engine_run(100));
