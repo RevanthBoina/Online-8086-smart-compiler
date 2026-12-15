@@ -133,10 +133,9 @@ fn rejects_size_mismatch_and_cs_write_with_source_location() {
 
     let mov_regs = assemble("MOV AX, BX").program.unwrap();
     let mut bad_cs = mov_regs;
-    bad_cs.instructions[0].operands[0] =
-        assembly_engine::instruction::ResolvedOperand::Register(
-            assembly_engine::instruction::Register::Cs,
-        );
+    bad_cs.instructions[0].operands[0] = assembly_engine::instruction::ResolvedOperand::Register(
+        assembly_engine::instruction::Register::Cs,
+    );
     let err = encode(&bad_cs).unwrap_err();
     assert_eq!(err.address, 0);
     assert_eq!(err.span.line, 1);

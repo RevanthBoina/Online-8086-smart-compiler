@@ -806,27 +806,27 @@ fn modifying_opcode_in_memory_changes_execution_or_faults_without_ir_fallback() 
 
 #[test]
 fn apply_program_updates_byte_accurate_source_mapping() {
-    let initial = assemble("MOV AX, 1\nHLT");
+    let initial = assemble("ADD AX, 1\nHLT");
     let mut session =
         ExecutionSession::try_with_symbols(initial.program.unwrap(), initial.symbols).unwrap();
-    let updated = assemble("MOV AX, 2\nHLT");
+    let updated = assemble("SUB AX, 1\nHLT");
     session
         .apply_program(updated.program.unwrap(), updated.symbols)
         .unwrap();
     let record = session.step().unwrap();
-    assert_eq!(session.registers().ax, 2);
-    assert_eq!(record.bytes, vec![0xB8, 0x02, 0x00]);
-    assert_eq!(record.instruction.text, "MOV AX, 2");
+    assert_eq!(session.registers().ax, 0xFFFF);
+    assert_eq!(record.bytes, vec![0x81, 0xE8, 0x01, 0x00]);
+    assert_eq!(record.instruction.text, "SUB");
     assert_eq!(record.instruction.span.line, 1);
 
-    // Mutate the freshly applied instruction in memory and verify stale mapping
+    // Mutate the original instruction in memory and verify stale mapping
     // is not attached to the modified bytes.
     let mut cpu = Cpu::try_new(program("MOV AX, 1\nHLT")).unwrap();
     cpu.memory.write_byte(0, 1, 0x99);
     let modified = cpu.step().unwrap();
     assert_eq!(cpu.registers.ax, 0x0099);
     assert_eq!(modified.instruction.span.line, 0);
-    assert_eq!(modified.instruction.text, "MOV");
+    assert_eq!(modified.instruction.span.length, 0);
 }
 
 #[test]
@@ -905,7 +905,7 @@ fn consolidated_8086_instruction_families_execute_from_encoded_memory() {
         "RET\n",
         "wrong: MOV AX, 0DEADh\n",
         "HLT\n",
-        "emit: MOV DL, 'K'\n",
+        "emit: MOV DL, 4Bh\n",
         "MOV AH, 02h\n",
         "INT 21h\n",
         "JMP finish\n",

@@ -175,10 +175,13 @@ fn decoded_families_match_encoded_mnemonics_and_lengths() {
             );
             // Decode from the actual encoded image starting at the instruction address.
             let decoded = decode(&encoded.bytes[offset..], instruction.address).unwrap();
-            assert_eq!(decoded.mnemonic, instruction.mnemonic, "{}", instruction.text);
             assert_eq!(
-                decoded.length,
-                instruction.size as usize,
+                decoded.mnemonic, instruction.mnemonic,
+                "{}",
+                instruction.text
+            );
+            assert_eq!(
+                decoded.length, instruction.size as usize,
                 "{}",
                 instruction.text
             );
@@ -188,7 +191,11 @@ fn decoded_families_match_encoded_mnemonics_and_lengths() {
 
             // Verify encoder ModR/M and immediate/displacement field metadata.
             if let Some(modrm_offset) = encoded_ins.modrm_offset {
-                assert!(modrm_offset < encoded_ins.bytes.len(), "{}", instruction.text);
+                assert!(
+                    modrm_offset < encoded_ins.bytes.len(),
+                    "{}",
+                    instruction.text
+                );
             }
             for field in &encoded_ins.fields {
                 let width_bytes = usize::from(field.width / 8);
