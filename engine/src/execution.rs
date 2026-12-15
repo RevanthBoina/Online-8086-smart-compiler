@@ -21,6 +21,7 @@ use crate::cpu::{Cpu, CpuStatus, PendingInput, Pipeline, StepOutcome};
 pub use crate::cpu::{
     InputKind, PendingInput as PendingInputRequest, StepOutcome as ExecutionOutcome,
 };
+use crate::encoder::EncodingError;
 use crate::faults::RuntimeFault;
 
 pub use crate::faults::RuntimeFault as Fault;
@@ -199,14 +200,17 @@ pub struct ExecutionSession {
 }
 
 impl ExecutionSession {
-    pub fn new(program: AssembledProgram) -> Self {
-        Self::with_history_limit(program, DEFAULT_HISTORY_LIMIT)
+    pub fn try_new(program: AssembledProgram) -> Result<Self, EncodingError> {
+        Self::try_with_history_limit(program, DEFAULT_HISTORY_LIMIT)
     }
 
     /// Create a session that retains at most `history_limit` step records.
-    pub fn with_history_limit(program: AssembledProgram, history_limit: usize) -> Self {
-        Self {
-            cpu: Cpu::new(program),
+    pub fn try_with_history_limit(
+        program: AssembledProgram,
+        history_limit: usize,
+    ) -> Result<Self, EncodingError> {
+        Ok(Self {
+            cpu: Cpu::try_new(program)?,
             status: ExecutionStatus::Ready,
             fault: None,
             history: VecDeque::new(),
@@ -214,13 +218,16 @@ impl ExecutionSession {
             dropped_history: 0,
             symbols: Vec::new(),
             revision: 0,
-        }
+        })
     }
 
-    pub fn with_symbols(program: AssembledProgram, symbols: Vec<SymbolInfo>) -> Self {
-        let mut session = Self::new(program);
+    pub fn try_with_symbols(
+        program: AssembledProgram,
+        symbols: Vec<SymbolInfo>,
+    ) -> Result<Self, EncodingError> {
+        let mut session = Self::try_new(program)?;
         session.symbols = symbols;
-        session
+        Ok(session)
     }
 
     pub fn revision(&self) -> u64 {
@@ -524,7 +531,8 @@ impl ExecutionSession {
         let program = self.cpu.program().clone();
         let limit = self.history_limit;
         let symbols = self.symbols.clone();
-        *self = Self::with_history_limit(program, limit);
+        *self = Self::try_with_history_limit(program, limit)
+            .expect("active session program remains encodable");
         self.symbols = symbols;
     }
 }

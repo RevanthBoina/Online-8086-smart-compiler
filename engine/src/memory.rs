@@ -7,11 +7,9 @@
 //!
 //! Memory starts zeroed. Encoded code and data are copied in by
 //! [`Memory::load_encoded_image`]; reserved (`?`) data bytes and all addresses
-//! outside the loaded image remain zero. [`Memory::load_program`] remains for
-//! unencodable manually constructed IR.
+//! outside the loaded image remain zero.
 
 use crate::encoder::EncodedProgram;
-use crate::instruction::{AssembledProgram, ResolvedDataValue};
 
 pub const MEMORY_SIZE: usize = 0x10_0000;
 pub const ADDRESS_MASK: u32 = 0x0F_FFFF;
@@ -107,40 +105,6 @@ impl Memory {
         }
         self.changes.clear();
         Ok(())
-    }
-
-    /// Copy declared data into memory without recording it as an execution
-    /// change. All other bytes keep their initial zero value.
-    pub fn load_program(&mut self, program: &AssembledProgram) {
-        let base = program.origin as u32;
-        for declaration in &program.data {
-            let mut address = base.wrapping_add(declaration.address as u32);
-            for value in &declaration.values {
-                match value {
-                    ResolvedDataValue::Byte(byte) => {
-                        self.write_raw(address, *byte);
-                        address = address.wrapping_add(1);
-                    }
-                    ResolvedDataValue::Word(word) => {
-                        let [low, high] = word.to_le_bytes();
-                        self.write_raw(address, low);
-                        self.write_raw(address.wrapping_add(1), high);
-                        address = address.wrapping_add(2);
-                    }
-                    ResolvedDataValue::Bytes(bytes) => {
-                        for byte in bytes {
-                            self.write_raw(address, *byte);
-                            address = address.wrapping_add(1);
-                        }
-                    }
-                    ResolvedDataValue::Uninitialized(count) => {
-                        address = address.wrapping_add(*count);
-                    }
-                }
-            }
-        }
-        // Data loading is program setup, not an executed instruction.
-        self.changes.clear();
     }
 
     pub(crate) fn write_raw(&mut self, address: u32, value: u8) {

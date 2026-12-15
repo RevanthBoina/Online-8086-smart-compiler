@@ -1,8 +1,10 @@
 //! CPU state and machine-code instruction fetch.
 
+use std::collections::BTreeMap;
+
 use crate::decoder::{decode, DecodeError, DecodedInstruction};
 use crate::diagnostics::Span;
-use crate::encoder::encode;
+use crate::encoder::{encode, EncodedProgram, EncodingError};
 use crate::execution::StepRecord;
 use crate::faults::{FaultLocation, RuntimeFault};
 use crate::flags::Flags;
@@ -81,6 +83,36 @@ struct PendingStep {
     pipeline_before: Pipeline,
 }
 
+struct SourceMapping {
+    mnemonic: Mnemonic,
+    bytes: Vec<u8>,
+    text: String,
+    span: Span,
+}
+
+fn build_source_map(
+    program: &AssembledProgram,
+    encoded: &EncodedProgram,
+) -> BTreeMap<u16, SourceMapping> {
+    program
+        .instructions
+        .iter()
+        .zip(&encoded.instructions)
+        .filter(|(ins, enc)| ins.address == enc.address)
+        .map(|(ins, enc)| {
+            (
+                enc.address,
+                SourceMapping {
+                    mnemonic: enc.mnemonic,
+                    bytes: enc.bytes.clone(),
+                    text: ins.text.clone(),
+                    span: ins.span,
+                },
+            )
+        })
+        .collect()
+}
+
 pub struct Cpu {
     pub registers: Registers,
     pub flags: Flags,
@@ -94,28 +126,26 @@ pub struct Cpu {
     pub(crate) control_transfer: bool,
     pub(crate) pending_request: Option<PendingInput>,
     pending_step: Option<PendingStep>,
-    unencodable_ir: bool,
+    source_map: BTreeMap<u16, SourceMapping>,
     program: AssembledProgram,
     fault_location: Option<FaultLocation>,
 }
 
 impl Cpu {
-    pub fn new(program: AssembledProgram) -> Self {
+    /// Initialize a CPU exclusively from the encoded machine-code image of
+    /// `program`. Returns an [`EncodingError`] without constructing a CPU if
+    /// encoding or image loading fails.
+    pub fn try_new(program: AssembledProgram) -> Result<Self, EncodingError> {
+        let encoded = encode(&program)?;
         let mut memory = Memory::new();
-        let unencodable_ir = match encode(&program) {
-            Ok(encoded) => {
-                memory
-                    .load_encoded_image(&encoded, 0)
-                    .expect("encoded program fits within the segment");
-                false
-            }
-            Err(_) => {
-                // Fallback strictly for manually constructed, unencodable IR
-                // tests (e.g. direct writes to CS or invalid base registers).
-                memory.load_program(&program);
-                true
-            }
-        };
+        memory
+            .load_encoded_image(&encoded, 0)
+            .map_err(|message| EncodingError {
+                address: program.origin,
+                span: Span::new(0, 0, 0, 0),
+                message: message.to_string(),
+            })?;
+        let source_map = build_source_map(&program, &encoded);
         let pipeline = Pipeline {
             queue: PrefetchQueue::new(0, program.entry),
             instruction_address: None,
@@ -123,7 +153,7 @@ impl Cpu {
             bytes: Vec::new(),
             stage: "ready",
         };
-        Self {
+        Ok(Self {
             registers: Registers {
                 sp: INITIAL_SP,
                 ..Registers::default()
@@ -139,10 +169,10 @@ impl Cpu {
             control_transfer: false,
             pending_request: None,
             pending_step: None,
-            unencodable_ir,
+            source_map,
             program,
             fault_location: None,
-        }
+        })
     }
 
     pub fn program(&self) -> &AssembledProgram {
@@ -153,23 +183,29 @@ impl Cpu {
         self.pending_step.as_ref().map(|step| &step.request)
     }
 
-    fn source_start(&self, address: u16) -> Option<&AssembledInstruction> {
+    fn source_matching_prefix(&self, address: u16, bytes: &[u8]) -> Option<&SourceMapping> {
         if self.registers.cs != 0 {
             return None;
         }
-        self.program
-            .instructions
-            .iter()
-            .find(|i| i.address == address)
+        self.source_map
+            .get(&address)
+            .filter(|entry| entry.bytes.starts_with(bytes))
     }
 
     fn source_exact(
         &self,
         address: u16,
         decoded: &DecodedInstruction,
-    ) -> Option<&AssembledInstruction> {
-        self.source_start(address)
-            .filter(|i| i.size == decoded.length as u32 && i.mnemonic == decoded.mnemonic)
+        bytes: &[u8],
+    ) -> Option<&SourceMapping> {
+        if self.registers.cs != 0 {
+            return None;
+        }
+        self.source_map.get(&address).filter(|entry| {
+            entry.mnemonic == decoded.mnemonic
+                && entry.bytes.len() == decoded.length
+                && entry.bytes.as_slice() == bytes
+        })
     }
 
     fn fill_queue(&mut self) {
@@ -210,7 +246,7 @@ impl Cpu {
             self.fill_queue();
             match decode(&bytes, self.ip) {
                 Ok(decoded) => {
-                    let matched = self.source_exact(self.ip, &decoded);
+                    let matched = self.source_exact(self.ip, &decoded, &bytes);
                     let span = matched.map(|i| i.span).unwrap_or(Span::new(0, 0, 0, 0));
                     let text = matched
                         .map(|i| i.text.clone())
@@ -229,12 +265,15 @@ impl Cpu {
                 Err(DecodeError::Truncated { .. }) if bytes.len() < 6 => {}
                 Err(error) => {
                     let location = self
-                        .source_start(self.ip)
+                        .source_matching_prefix(self.ip, &bytes)
                         .map(|i| FaultLocation::from_span(i.span));
                     let fault = RuntimeFault::execution_error(
                         self.ip,
                         "invalid-instruction",
-                        format!("Cannot decode instruction: {error:?}"),
+                        format!(
+                            "Cannot decode instruction bytes {:02X?} at {:04X}:{:04X}: {error:?}",
+                            bytes, self.registers.cs, self.ip
+                        ),
                     )
                     .with_location(location);
                     return Err((fault, bytes));
@@ -253,34 +292,16 @@ impl Cpu {
             }
         }
         let pipeline_before = self.pipeline.clone();
-        let (instruction, bytes) = if self.unencodable_ir {
-            let Some(instruction) = self
-                .program
-                .instructions
-                .iter()
-                .find(|i| i.address == self.ip)
-                .cloned()
-            else {
+        let (instruction, bytes) = match self.fetch_instruction() {
+            Ok(fetched) => fetched,
+            Err((fault, consumed)) => {
                 self.status = CpuStatus::Faulted;
+                self.fault_location = fault.location();
+                self.pipeline.instruction_address = Some(self.ip);
+                self.pipeline.instruction = None;
+                self.pipeline.bytes = consumed;
                 self.pipeline.stage = "faulted";
-                return Err(RuntimeFault::InvalidInstructionPointer {
-                    ip: self.ip,
-                    location: None,
-                });
-            };
-            (instruction, Vec::new())
-        } else {
-            match self.fetch_instruction() {
-                Ok(fetched) => fetched,
-                Err((fault, consumed)) => {
-                    self.status = CpuStatus::Faulted;
-                    self.fault_location = fault.location();
-                    self.pipeline.instruction_address = Some(self.ip);
-                    self.pipeline.instruction = None;
-                    self.pipeline.bytes = consumed;
-                    self.pipeline.stage = "faulted";
-                    return Err(fault);
-                }
+                return Err(fault);
             }
         };
         self.memory.clear_changes();
@@ -480,26 +501,23 @@ impl Cpu {
     /// current `IP` are unchanged, so only modified instruction bytes are
     /// patched in memory and live data bytes are preserved.
     pub(crate) fn replace_program(&mut self, program: AssembledProgram) -> Result<(), String> {
-        let old_encoded = encode(&self.program).ok();
         let new_encoded = encode(&program).map_err(|error| error.message)?;
-        if let Some(old) = old_encoded {
-            for (old_ins, new_ins) in old.instructions.iter().zip(&new_encoded.instructions) {
-                if old_ins.bytes != new_ins.bytes {
-                    for (offset, byte) in new_ins.bytes.iter().enumerate() {
-                        self.memory.write_raw(
-                            Memory::physical(0, new_ins.address.wrapping_add(offset as u16)),
-                            *byte,
-                        );
-                    }
+        for new_ins in &new_encoded.instructions {
+            let changed = self
+                .source_map
+                .get(&new_ins.address)
+                .is_none_or(|old_ins| old_ins.bytes != new_ins.bytes);
+            if changed {
+                for (offset, byte) in new_ins.bytes.iter().enumerate() {
+                    self.memory.write_raw(
+                        Memory::physical(0, new_ins.address.wrapping_add(offset as u16)),
+                        *byte,
+                    );
                 }
             }
-        } else {
-            self.memory
-                .load_encoded_image(&new_encoded, 0)
-                .map_err(str::to_string)?;
         }
+        self.source_map = build_source_map(&program, &new_encoded);
         self.program = program;
-        self.unencodable_ir = false;
         self.status = CpuStatus::Ready;
         self.pending_request = None;
         self.pending_step = None;
@@ -511,5 +529,25 @@ impl Cpu {
 
     pub fn fault_location(&self) -> Option<FaultLocation> {
         self.fault_location
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assemble;
+
+    #[test]
+    fn replace_program_refreshes_source_map_for_byte_accurate_matching() {
+        let first = assemble("MOV AX, 1\nHLT").program.unwrap();
+        let second = assemble("MOV AX, 2\nHLT").program.unwrap();
+        let mut cpu = Cpu::try_new(first).unwrap();
+        cpu.replace_program(second).unwrap();
+        cpu.memory.write_byte(0, 1, 0x99);
+        let record = cpu.step().unwrap();
+        assert_eq!(cpu.registers.ax, 0x0099);
+        assert_eq!(record.bytes, vec![0xB8, 0x99, 0x00]);
+        assert_eq!(record.instruction.span.line, 0);
+        assert_eq!(record.instruction.text, "MOV");
     }
 }

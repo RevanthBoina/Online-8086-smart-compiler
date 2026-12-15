@@ -3,7 +3,7 @@ use assembly_engine::cpu::{InputKind, StepOutcome};
 use assembly_engine::execution::{ExecutionSession, ExecutionStatus};
 use assembly_engine::instruction::{AssembledProgram, Mnemonic, Register, ResolvedOperand};
 use assembly_engine::prefetch::PrefetchQueue;
-use assembly_engine::CpuStatus;
+use assembly_engine::{Cpu, CpuStatus};
 use assembly_engine::{FaultLocation, RuntimeFault, HARD_STEP_LIMIT};
 
 fn program(source: &str) -> AssembledProgram {
@@ -17,7 +17,7 @@ fn program(source: &str) -> AssembledProgram {
 }
 
 fn start(source: &str) -> ExecutionSession {
-    ExecutionSession::new(program(source))
+    ExecutionSession::try_new(program(source)).expect("program encodes cleanly")
 }
 
 fn halted(source: &str) -> ExecutionSession {
@@ -689,7 +689,7 @@ fn reset_creates_a_fresh_session() {
 #[test]
 fn history_is_bounded_and_counts_dropped_records() {
     let program = program("again: JMP again");
-    let mut session = ExecutionSession::with_history_limit(program, 4);
+    let mut session = ExecutionSession::try_with_history_limit(program, 4).unwrap();
     session.run(10);
     assert_eq!(session.history_limit(), 4);
     assert_eq!(session.history_len(), 4);
@@ -735,32 +735,186 @@ fn runtime_faults_carry_source_locations() {
 }
 
 #[test]
-fn writing_cs_is_rejected_even_if_a_program_is_constructed_manually() {
-    let mut program = program("MOV AX, 1\nHLT");
-    program.instructions[0].operands[0] = ResolvedOperand::Register(Register::Cs);
-    let mut session = ExecutionSession::new(program);
-    assert_eq!(
-        session.step(),
-        Err(RuntimeFault::InvalidRegisterWrite {
-            register: Register::Cs,
-            location: Some(FaultLocation::new(1, 1, 9)),
-        })
-    );
-    assert_eq!(session.status(), ExecutionStatus::Faulted);
-}
+fn unencodable_constructed_ir_is_rejected_at_initialization() {
+    let mut cs_write = program("MOV AX, 1\nHLT");
+    cs_write.instructions[0].operands[0] = ResolvedOperand::Register(Register::Cs);
+    let cpu_err = match Cpu::try_new(cs_write.clone()) {
+        Ok(_) => panic!("expected Cpu::try_new to reject CS write"),
+        Err(err) => err,
+    };
+    assert_eq!(cpu_err.address, 0);
+    assert_eq!(cpu_err.span.line, 1);
+    assert!(ExecutionSession::try_new(cs_write).is_err());
 
-#[test]
-fn malformed_constructed_addressing_faults_without_panicking() {
-    let mut program = program("MOV AX, [BX]\nHLT");
-    if let ResolvedOperand::Memory { base, .. } = &mut program.instructions[0].operands[1] {
+    let mut bad_addr = program("MOV AX, [BX]\nHLT");
+    if let ResolvedOperand::Memory { base, .. } = &mut bad_addr.instructions[0].operands[1] {
         *base = Some(Register::Ax);
     } else {
         panic!("expected memory operand");
     }
-    let mut session = ExecutionSession::new(program);
-    assert!(matches!(
-        session.step(),
-        Err(RuntimeFault::InvalidOperand { .. })
+    let addr_err = ExecutionSession::try_new(bad_addr).unwrap_err();
+    assert_eq!(addr_err.address, 0);
+    assert_eq!(addr_err.span.line, 1);
+}
+
+#[test]
+fn execution_reads_modified_immediate_byte_from_memory() {
+    let mut cpu = Cpu::try_new(program("MOV AX, 0001h\nHLT")).unwrap();
+    assert_eq!(cpu.memory.read_byte(0, 0), 0xB8);
+    assert_eq!(cpu.memory.read_byte(0, 1), 0x01);
+    assert_eq!(cpu.memory.read_byte(0, 2), 0x00);
+    assert_eq!(cpu.memory.read_byte(0, 3), 0xF4);
+
+    // Mutate the executable immediate byte directly in emulated memory.
+    cpu.memory.write_byte(0, 1, 0x42);
+    let record = cpu.step().unwrap();
+    assert_eq!(cpu.registers.ax, 0x0042);
+    assert_eq!(record.bytes, vec![0xB8, 0x42, 0x00]);
+    assert_eq!(record.instruction.span.line, 0);
+    assert_eq!(record.instruction.text, "MOV");
+
+    let halt = cpu.step().unwrap();
+    assert_eq!(halt.instruction.mnemonic, Mnemonic::Hlt);
+    assert_eq!(halt.instruction.span.line, 2);
+    assert_eq!(cpu.status, CpuStatus::Halted);
+}
+
+#[test]
+fn modifying_opcode_in_memory_changes_execution_or_faults_without_ir_fallback() {
+    // Changing opcode B8h (MOV AX, imm16) to BBh (MOV BX, imm16) must decode
+    // and execute MOV BX, 0001h without reusing MOV AX's source mapping.
+    let mut retargeted = Cpu::try_new(program("MOV AX, 0001h\nHLT")).unwrap();
+    retargeted.memory.write_byte(0, 0, 0xBB);
+    let record = retargeted.step().unwrap();
+    assert_eq!(retargeted.registers.ax, 0);
+    assert_eq!(retargeted.registers.bx, 0x0001);
+    assert_eq!(record.instruction.span.line, 0);
+    assert_eq!(record.instruction.text, "MOV");
+
+    // Replacing opcode B8h with invalid opcode 60h must fault cleanly with no
+    // IR fallback and no misleading source location from MOV AX, 0001h.
+    let mut invalid = Cpu::try_new(program("MOV AX, 0001h\nHLT")).unwrap();
+    invalid.memory.write_byte(0, 0, 0x60);
+    let fault = invalid.step().unwrap_err();
+    assert_eq!(fault.kind(), "invalid-instruction");
+    assert_eq!(fault.location(), None);
+    assert!(fault.message().contains("0000:0000"), "{}", fault.message());
+    assert!(fault.message().contains("60"), "{}", fault.message());
+    assert_eq!(invalid.status, CpuStatus::Faulted);
+    assert_eq!(invalid.registers.ax, 0);
+}
+
+#[test]
+fn apply_program_updates_byte_accurate_source_mapping() {
+    let initial = assemble("ADD AX, 1\nHLT");
+    let mut session =
+        ExecutionSession::try_with_symbols(initial.program.unwrap(), initial.symbols).unwrap();
+    let updated = assemble("SUB AX, 1\nHLT");
+    session
+        .apply_program(updated.program.unwrap(), updated.symbols)
+        .unwrap();
+    let record = session.step().unwrap();
+    assert_eq!(session.registers().ax, 0xFFFF);
+    assert_eq!(record.bytes, vec![0x81, 0xE8, 0x01, 0x00]);
+    assert_eq!(record.instruction.text, "SUB");
+    assert_eq!(record.instruction.span.line, 1);
+
+    // Mutate the original instruction in memory and verify stale mapping
+    // is not attached to the modified bytes.
+    let mut cpu = Cpu::try_new(program("MOV AX, 1\nHLT")).unwrap();
+    cpu.memory.write_byte(0, 1, 0x99);
+    let modified = cpu.step().unwrap();
+    assert_eq!(cpu.registers.ax, 0x0099);
+    assert_eq!(modified.instruction.span.line, 0);
+    assert_eq!(modified.instruction.span.length, 0);
+}
+
+#[test]
+fn consolidated_8086_instruction_families_execute_from_encoded_memory() {
+    // Data transfer + arithmetic/logical.
+    let alu = halted(concat!(
+        "slot: DW 0\n",
+        "MOV AX, 10h\n",
+        "MOV BX, 3\n",
+        "MOV [slot], AX\n",
+        "MOV CX, [slot]\n",
+        "ADD CX, BX\n",
+        "SUB CX, 1\n",
+        "CMP CX, 12h\n",
+        "ADC CX, 1\n",
+        "SBB CX, 1\n",
+        "AND CX, 0FFh\n",
+        "OR CX, 20h\n",
+        "XOR CX, 0Fh\n",
+        "HLT",
     ));
-    assert_eq!(session.status(), ExecutionStatus::Faulted);
+    assert_eq!(alu.memory().read_word(0, 0), 0x0010);
+    assert_eq!(alu.registers().cx, (0x12 | 0x20) ^ 0x0F);
+
+    // Unary + multiply/divide.
+    let unary = halted(concat!(
+        "MOV AL, 4\n",
+        "INC AL\n",
+        "DEC AL\n",
+        "NOT AL\n",
+        "NEG AL\n",
+        "MOV BL, 3\n",
+        "MUL BL\n",
+        "MOV BL, 5\n",
+        "DIV BL\n",
+        "MOV BX, -2\n",
+        "MOV AX, 6\n",
+        "IMUL BX\n",
+        "MOV BX, 3\n",
+        "IDIV BX\n",
+        "HLT",
+    ));
+    assert_eq!(unary.registers().ax as i16, -4);
+    assert_eq!(unary.registers().dx, 0);
+
+    // Shifts and rotates.
+    let shifts = halted(concat!(
+        "MOV AL, 81h\n",
+        "SHL AL, 1\n",
+        "SHR AL, 1\n",
+        "MOV CL, 1\n",
+        "ROL AL, CL\n",
+        "ROR AL, CL\n",
+        "RCL AL, 1\n",
+        "RCR AL, 1\n",
+        "MOV AL, 80h\n",
+        "SAR AL, 1\n",
+        "HLT",
+    ));
+    assert_eq!(shifts.registers().ax, 0x00C0);
+
+    // Control transfer + stack + system (JMP, CALL, RET, conditional, LOOP,
+    // PUSH, POP, INT 21h, NOP, HLT).
+    let control = halted(concat!(
+        "MOV CX, 3\n",
+        "MOV AX, 0\n",
+        "again: NOP\n",
+        "PUSH AX\n",
+        "CALL add_two\n",
+        "POP BX\n",
+        "LOOP again\n",
+        "CMP AX, 6\n",
+        "JNE wrong\n",
+        "JE emit\n",
+        "add_two: ADD AX, 2\n",
+        "RET\n",
+        "wrong: MOV AX, 0DEADh\n",
+        "HLT\n",
+        "emit: MOV DL, 4Bh\n",
+        "MOV AH, 02h\n",
+        "INT 21h\n",
+        "JMP finish\n",
+        "MOV AX, 0BEEFh\n",
+        "finish: HLT",
+    ));
+    assert_eq!(control.registers().ax, 0x0206);
+    assert_eq!(control.registers().bx, 4);
+    assert_eq!(control.registers().cx, 0);
+    assert_eq!(control.cpu().output, "K");
+    assert_eq!(control.memory().read_byte(0, 0), 0xB9);
 }

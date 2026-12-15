@@ -320,6 +320,9 @@ fn encode_instruction(i: &AssembledInstruction) -> Result<EncodedInstruction, St
                     b
                 }
             } else if let Some(s) = reg_op(dst).and_then(segment) {
+                if s == 1 {
+                    return Err("cannot encode write to CS".into());
+                }
                 let mut b = Builder::new(0x8e);
                 b.rm(src, s)?;
                 b
