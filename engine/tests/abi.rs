@@ -357,10 +357,7 @@ fn pipeline_state_and_interactive_input_cross_the_wasm_boundary() {
     );
     assert!(waiting.contains("\"pipeline\":{"), "{waiting}");
     assert!(waiting.contains("\"capacity\":6"), "{waiting}");
-    assert!(
-        waiting.contains("\"pendingInput\":{\"kind\":\"char-echo\""),
-        "{waiting}"
-    );
+    assert!(waiting.contains("\"pendingInput\":{\"kind\":\"char-echo\""), "{waiting}");
     let input = b"Q";
     let ptr = engine_alloc(input.len());
     let resumed = unsafe {

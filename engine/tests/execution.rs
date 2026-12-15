@@ -396,10 +396,7 @@ fn jumping_into_memory_bytes_executes_decoded_instructions_and_invalid_opcodes_f
 
     let mut invalid_opcode = start("JMP data\nMOV AX, 1\ndata: DB 60h");
     assert_eq!(invalid_opcode.run(10), ExecutionStatus::Faulted);
-    assert_eq!(
-        invalid_opcode.fault().map(RuntimeFault::kind),
-        Some("invalid-instruction")
-    );
+    assert_eq!(invalid_opcode.fault().map(RuntimeFault::kind), Some("invalid-instruction"));
 
     // Zero-filled memory at 0100h decodes as ADD [BX+SI], AL on 8086.
     let mut zeroes = start("JMP 100h");
@@ -565,14 +562,8 @@ fn dos_int21_buffered_input_and_step_back() {
     let source = "buf: DB 4, 0, 0, 0, 0, 0\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT";
     let mut session = start(source);
     let before_wait = {
-        assert!(matches!(
-            session.step_outcome().unwrap(),
-            StepOutcome::Completed(_)
-        ));
-        assert!(matches!(
-            session.step_outcome().unwrap(),
-            StepOutcome::Completed(_)
-        ));
+        assert!(matches!(session.step_outcome().unwrap(), StepOutcome::Completed(_)));
+        assert!(matches!(session.step_outcome().unwrap(), StepOutcome::Completed(_)));
         session.cpu().pipeline.clone()
     };
     match session.step_outcome().unwrap() {
@@ -616,10 +607,7 @@ fn step_back_cancels_pending_input_without_popping_prior_step() {
     let mut session = start("MOV AH, 01h\nINT 21h\nHLT");
     session.step().unwrap();
     let pipeline_before = session.cpu().pipeline.clone();
-    assert!(matches!(
-        session.step_outcome().unwrap(),
-        StepOutcome::WaitingForInput(_)
-    ));
+    assert!(matches!(session.step_outcome().unwrap(), StepOutcome::WaitingForInput(_)));
     assert!(session.step_back());
     assert_eq!(session.status(), ExecutionStatus::Paused);
     assert!(session.pending_input().is_none());

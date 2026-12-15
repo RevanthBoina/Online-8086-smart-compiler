@@ -157,7 +157,10 @@ impl Cpu {
         if self.registers.cs != 0 {
             return None;
         }
-        self.program.instructions.iter().find(|i| i.address == address)
+        self.program
+            .instructions
+            .iter()
+            .find(|i| i.address == address)
     }
 
     fn source_exact(
@@ -405,8 +408,7 @@ impl Cpu {
                     line.push(b);
                 }
                 self.memory.clear_changes();
-                self.memory
-                    .write_byte(segment, offset.wrapping_add(1), line.len() as u8);
+                self.memory.write_byte(segment, offset.wrapping_add(1), line.len() as u8);
                 for (index, &b) in line.iter().enumerate() {
                     self.memory.write_byte(
                         segment,

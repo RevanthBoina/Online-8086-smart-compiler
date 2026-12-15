@@ -329,12 +329,16 @@ pub fn pipeline_json(pipeline: &Pipeline) -> String {
     json.key("queue").raw("{");
     json.key("capacity").number(QUEUE_CAPACITY).raw(",");
     json.key("length").number(queue.entries.len()).raw(",");
-    json.key("fetchSegment").number(queue.fetch_segment).raw(",");
+    json.key("fetchSegment")
+        .number(queue.fetch_segment)
+        .raw(",");
     json.key("nextFetchOffset")
         .number(queue.next_fetch_offset)
         .raw(",");
     json.key("fetchCount").number(queue.fetch_count).raw(",");
-    json.key("fetchedBytes").number(queue.fetched_bytes).raw(",");
+    json.key("fetchedBytes")
+        .number(queue.fetched_bytes)
+        .raw(",");
     json.key("consumedBytes")
         .number(queue.consumed_bytes)
         .raw(",");
