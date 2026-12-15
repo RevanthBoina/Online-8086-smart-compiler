@@ -562,7 +562,7 @@ fn dos_int21_char_input_with_and_without_echo() {
 
 #[test]
 fn dos_int21_buffered_input_and_step_back() {
-    let source = "buf: DB 4, 0, 0, 0, 0, 0\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT";
+    let source = "buf: DB 4, 2, 'H', 'I', 0, 0\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT";
     let mut session = start(source);
     let before_wait = {
         assert!(matches!(
@@ -579,6 +579,7 @@ fn dos_int21_buffered_input_and_step_back() {
         StepOutcome::WaitingForInput(request) => {
             assert_eq!(request.kind, InputKind::BufferedLine);
             assert_eq!(request.max_length, 3);
+            assert_eq!(request.initial_bytes, vec![b'H', b'I']);
         }
         other => panic!("expected WaitingForInput, got {other:?}"),
     }
@@ -596,12 +597,30 @@ fn dos_int21_buffered_input_and_step_back() {
     assert!(!record.memory_changes.is_empty());
 
     assert!(session.step_back());
-    assert_eq!(session.memory().read_byte(0, 1), 0);
-    assert_eq!(session.memory().read_byte(0, 2), 0);
+    assert_eq!(session.memory().read_byte(0, 1), 2);
+    assert_eq!(session.memory().read_byte(0, 2), b'H');
+    assert_eq!(session.memory().read_byte(0, 3), b'I');
     assert_eq!(session.memory().read_byte(0, 5), 0);
     assert_eq!(session.cpu().output, "");
     assert_eq!(session.cpu().pipeline, before_wait);
     assert_eq!(session.status(), ExecutionStatus::Paused);
+
+    // Invalid multi-byte character input must leave the pending request and CPU
+    // state intact so a subsequent valid single-byte submission succeeds.
+    let mut char_session = start("MOV AH, 01h\nINT 21h\nHLT");
+    assert_eq!(char_session.run(10), ExecutionStatus::WaitingForInput);
+    let ip_before_invalid = char_session.ip();
+    let registers_before_invalid = *char_session.registers();
+    let steps_before_invalid = char_session.step_count();
+    assert!(char_session.submit_input(b"AB").is_err());
+    assert_eq!(char_session.status(), ExecutionStatus::WaitingForInput);
+    assert!(char_session.pending_input().is_some());
+    assert_eq!(char_session.ip(), ip_before_invalid);
+    assert_eq!(*char_session.registers(), registers_before_invalid);
+    assert_eq!(char_session.step_count(), steps_before_invalid);
+    char_session.submit_input(b"A").unwrap();
+    assert_eq!(char_session.registers().read(Register::Al), u16::from(b'A'));
+    assert_eq!(char_session.cpu().output, "A");
 }
 
 #[test]

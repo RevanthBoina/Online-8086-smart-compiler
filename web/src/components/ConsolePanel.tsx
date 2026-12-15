@@ -26,19 +26,33 @@ function describeRequest(input: PendingInput): string {
   }
 }
 
+function decodeInitialBytes(bytes: number[]): string {
+  return bytes.map(byte => String.fromCharCode(byte & 0xff)).join('');
+}
+
 /** Interactive DOS console backed strictly by Rust INT 21h execution state. */
 export function ConsolePanel({ output, pendingInput, waitingForInput, canSubmit, onSubmitInput }: Props) {
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const initialText =
+    pendingInput?.kind === 'buffered-line' ? decodeInitialBytes(pendingInput.initialBytes) : '';
 
   useEffect(() => {
-    if (waitingForInput && inputRef.current) {
-      inputRef.current.focus();
-    }
-    if (!waitingForInput) {
+    if (waitingForInput && pendingInput) {
+      setValue(initialText);
+      inputRef.current?.focus();
+    } else {
       setValue('');
     }
-  }, [waitingForInput, pendingInput?.instructionAddress, pendingInput?.kind]);
+  }, [
+    waitingForInput,
+    pendingInput?.kind,
+    pendingInput?.instructionAddress,
+    pendingInput?.bufferSegment,
+    pendingInput?.bufferOffset,
+    pendingInput?.maxLength,
+    initialText,
+  ]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
