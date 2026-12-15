@@ -24,6 +24,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::assembler::assemble;
+use crate::diagnostics::{codes, Diagnostic};
 use crate::execution::{ExecutionSession, HARD_STEP_LIMIT};
 use crate::serialize;
 
@@ -261,13 +262,23 @@ pub unsafe extern "C" fn engine_assemble(pointer: *const u8, length: usize) -> *
     let Some(source) = read_source(pointer, length) else {
         return error_result("source must be valid UTF-8 read from engine_alloc memory");
     };
-    let result = assemble(&source);
-    let payload = serialize::assembly_json(&result);
-
+    let mut result = assemble(&source);
     if let Some(program) = result.program.clone() {
-        let session = ExecutionSession::with_symbols(program, result.symbols.clone());
-        SESSION.with(|slot| *slot.borrow_mut() = Some(session));
+        match ExecutionSession::try_with_symbols(program, result.symbols.clone()) {
+            Ok(session) => {
+                SESSION.with(|slot| *slot.borrow_mut() = Some(session));
+            }
+            Err(error) => {
+                result.diagnostics.push(Diagnostic::error(
+                    codes::ENCODING_ERROR,
+                    error.message,
+                    error.span,
+                ));
+                result.program = None;
+            }
+        }
     }
+    let payload = serialize::assembly_json(&result);
 
     store_result(payload)
 }

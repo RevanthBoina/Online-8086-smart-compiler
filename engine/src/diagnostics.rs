@@ -40,6 +40,8 @@ pub mod codes {
     pub const JUMP_RANGE: &str = "E4004";
     pub const UNSUPPORTED_DIRECTIVE: &str = "E4005";
     pub const INVALID_DATA_VALUE: &str = "E4006";
+
+    pub const ENCODING_ERROR: &str = "E5001";
 }
 
 /// A half-open range in the original source.

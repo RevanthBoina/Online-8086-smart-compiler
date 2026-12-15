@@ -6,7 +6,7 @@ use assembly_engine::{
 fn session(source: &str) -> ExecutionSession {
     let result = assemble(source);
     assert!(result.succeeded(), "{:?}", result.diagnostics);
-    ExecutionSession::new(result.program.unwrap())
+    ExecutionSession::try_new(result.program.unwrap()).unwrap()
 }
 fn halted(source: &str) -> ExecutionSession {
     let mut s = session(source);
@@ -166,7 +166,8 @@ fn apply_source_preserves_checkpoint_and_rejects_incompatible_changes() {
         .find(|symbol| symbol.name == "value")
         .unwrap()
         .address;
-    let mut s = ExecutionSession::with_symbols(initial.program.unwrap(), initial.symbols);
+    let mut s =
+        ExecutionSession::try_with_symbols(initial.program.unwrap(), initial.symbols).unwrap();
     assert_eq!(s.run(10), ExecutionStatus::Faulted);
     let ip = s.ip();
     let changed = assemble("MOV AX, 8\nMOV CX, 2\nDIV CL\nHLT\nvalue: DB 7");
@@ -191,7 +192,7 @@ fn apply_source_preserves_checkpoint_and_rejects_incompatible_changes() {
 #[test]
 fn rewind_is_bounded_by_retained_history() {
     let assembled = assemble("NOP\nNOP\nNOP\nHLT");
-    let mut s = ExecutionSession::with_history_limit(assembled.program.unwrap(), 2);
+    let mut s = ExecutionSession::try_with_history_limit(assembled.program.unwrap(), 2).unwrap();
     s.run(4);
     assert_eq!(s.dropped_history(), 2);
     assert!(s.step_back());
@@ -203,7 +204,7 @@ fn rewind_is_bounded_by_retained_history() {
 #[test]
 fn rewind_then_edit_future_instruction_preserves_live_memory() {
     let first = assemble("MOV AX, 1\nMOV WORD PTR [20h], AX\nADD AX, 1\nHLT");
-    let mut s = ExecutionSession::with_symbols(first.program.unwrap(), first.symbols);
+    let mut s = ExecutionSession::try_with_symbols(first.program.unwrap(), first.symbols).unwrap();
     s.run(3);
     assert_eq!(s.registers().ax, 2);
     assert!(s.step_back());
