@@ -220,20 +220,35 @@ describe('engine ABI v4', () => {
     expect(initial.pipeline?.stage).toBe('ready');
     expect(initial.pipeline?.queue.capacity).toBe(6);
     expect(initial.pipeline?.queue.length).toBe(0);
+    expect(initial.pipeline?.queue.events).toEqual([]);
 
     const afterCmp = engine.step();
     expect(afterCmp.pipeline?.instruction).toBe('CMP');
     expect(afterCmp.pipeline?.queue.fetchedBytes).toBeGreaterThan(0);
     expect(afterCmp.pipeline?.queue.consumedBytes).toBe(4);
     expect(afterCmp.pipeline?.queue.flushCount).toBe(0);
+    const cmpEvents = afterCmp.pipeline?.queue.events ?? [];
+    expect(cmpEvents.length).toBeGreaterThan(0);
+    expect(cmpEvents[0]?.type).toBe('fetch');
+    expect(cmpEvents.filter(event => event.type === 'consume')).toHaveLength(4);
+    expect(cmpEvents.some(event => event.type === 'flush')).toBe(false);
 
     const afterJump = engine.step();
     expect(afterJump.pipeline?.queue.flushCount).toBe(1);
     expect(afterJump.pipeline?.queue.lastFlush?.discarded).toBeGreaterThan(0);
     expect(afterJump.pipeline?.queue.entries).toHaveLength(0);
+    const jumpEvents = afterJump.pipeline?.queue.events ?? [];
+    expect(jumpEvents.at(-1)).toEqual({
+      type: 'flush',
+      cs: 0,
+      target: afterJump.ip,
+      discarded: afterJump.pipeline?.queue.lastFlush?.discarded,
+    });
+    expect(jumpEvents.slice(0, cmpEvents.length)).toEqual(cmpEvents);
 
     const rewound = engine.stepBack();
     expect(rewound.pipeline).toEqual(afterCmp.pipeline);
+    expect(rewound.pipeline?.queue.events).toEqual(cmpEvents);
     engine.dispose();
   });
 

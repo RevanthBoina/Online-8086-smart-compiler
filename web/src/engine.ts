@@ -37,6 +37,11 @@ export type FlushEvent = {
   discarded: number;
 };
 
+export type PipelineEvent =
+  | { type: 'fetch'; cs: number; offset: number; bytes: number[] }
+  | { type: 'consume'; cs: number; ip: number; physicalAddress: number; byte: number }
+  | { type: 'flush'; cs: number; target: number; discarded: number };
+
 export type PrefetchQueueState = {
   capacity: number;
   length: number;
@@ -51,6 +56,7 @@ export type PrefetchQueueState = {
   lastFetch: FetchEvent | null;
   lastFlush: FlushEvent | null;
   lastConsumed: QueueEntry | null;
+  events: PipelineEvent[];
 };
 
 export type PipelineState = {
@@ -258,6 +264,50 @@ function parseQueueEntry(value: unknown): QueueEntry {
   };
 }
 
+function parsePipelineEvent(value: unknown): PipelineEvent {
+  if (!value || typeof value !== 'object') throw new EngineError('corrupt', 'Invalid pipeline event.');
+  const event = value as Record<string, unknown>;
+  switch (event.type) {
+    case 'fetch':
+      if (
+        !isFiniteNonNegative(event.cs) ||
+        !isFiniteNonNegative(event.offset) ||
+        !Array.isArray(event.bytes) ||
+        !event.bytes.every(isFiniteNonNegative)
+      ) {
+        throw new EngineError('corrupt', 'Invalid pipeline fetch event fields.');
+      }
+      return { type: 'fetch', cs: event.cs, offset: event.offset, bytes: event.bytes };
+    case 'consume':
+      if (
+        !isFiniteNonNegative(event.cs) ||
+        !isFiniteNonNegative(event.ip) ||
+        !isFiniteNonNegative(event.physicalAddress) ||
+        !isFiniteNonNegative(event.byte)
+      ) {
+        throw new EngineError('corrupt', 'Invalid pipeline consume event fields.');
+      }
+      return {
+        type: 'consume',
+        cs: event.cs,
+        ip: event.ip,
+        physicalAddress: event.physicalAddress,
+        byte: event.byte,
+      };
+    case 'flush':
+      if (
+        !isFiniteNonNegative(event.cs) ||
+        !isFiniteNonNegative(event.target) ||
+        !isFiniteNonNegative(event.discarded)
+      ) {
+        throw new EngineError('corrupt', 'Invalid pipeline flush event fields.');
+      }
+      return { type: 'flush', cs: event.cs, target: event.target, discarded: event.discarded };
+    default:
+      throw new EngineError('corrupt', 'Unknown pipeline event type.');
+  }
+}
+
 function parsePipeline(value: unknown): PipelineState | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object') throw new EngineError('corrupt', 'Invalid pipeline state.');
@@ -284,7 +334,8 @@ function parsePipeline(value: unknown): PipelineState | null {
     !isFiniteNonNegative(q.consumedBytes) ||
     !isFiniteNonNegative(q.flushCount) ||
     !isFiniteNonNegative(q.emptyWaitCount) ||
-    !Array.isArray(q.entries)
+    !Array.isArray(q.entries) ||
+    !Array.isArray(q.events)
   ) {
     throw new EngineError('corrupt', 'Invalid prefetch queue metadata.');
   }
@@ -336,6 +387,7 @@ function parsePipeline(value: unknown): PipelineState | null {
       lastFetch,
       lastFlush,
       lastConsumed,
+      events: q.events.map(parsePipelineEvent),
     },
   };
 }

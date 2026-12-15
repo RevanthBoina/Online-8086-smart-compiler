@@ -15,7 +15,7 @@ use crate::faults::{FaultLocation, RuntimeFault};
 use crate::flags::Flags;
 use crate::instruction::{AssembledProgram, Mnemonic, Register};
 use crate::memory::{MemoryChange, ADDRESS_MASK, MEMORY_SIZE};
-use crate::prefetch::{QueueEntry, QUEUE_CAPACITY};
+use crate::prefetch::{PipelineEvent, QueueEntry, QUEUE_CAPACITY};
 use crate::registers::Registers;
 
 /// JSON writer used by [`crate::wasm`].
@@ -297,6 +297,35 @@ fn write_queue_entry(json: &mut JsonWriter, entry: &QueueEntry) {
     json.raw("}");
 }
 
+fn write_pipeline_event(json: &mut JsonWriter, event: &PipelineEvent) {
+    json.raw("{");
+    match event {
+        PipelineEvent::Fetch(fetch) => {
+            json.key("type").string("fetch").raw(",");
+            json.key("cs").number(fetch.cs).raw(",");
+            json.key("offset").number(fetch.offset).raw(",");
+            json.key("bytes");
+            write_byte_array(json, &fetch.bytes);
+        }
+        PipelineEvent::Consume(entry) => {
+            json.key("type").string("consume").raw(",");
+            json.key("cs").number(entry.cs).raw(",");
+            json.key("ip").number(entry.ip).raw(",");
+            json.key("physicalAddress")
+                .number(entry.physical_address)
+                .raw(",");
+            json.key("byte").number(entry.byte);
+        }
+        PipelineEvent::Flush(flush) => {
+            json.key("type").string("flush").raw(",");
+            json.key("cs").number(flush.cs).raw(",");
+            json.key("target").number(flush.target).raw(",");
+            json.key("discarded").number(flush.discarded);
+        }
+    }
+    json.raw("}");
+}
+
 /// Serialise the observable BIU/EU pipeline and six-byte prefetch queue state.
 pub fn pipeline_json(pipeline: &Pipeline) -> String {
     let queue = &pipeline.queue;
@@ -390,6 +419,15 @@ pub fn pipeline_json(pipeline: &Pipeline) -> String {
             json.raw("null");
         }
     }
+    json.raw(",");
+    json.key("events").raw("[");
+    for (index, event) in queue.events.iter().enumerate() {
+        if index > 0 {
+            json.raw(",");
+        }
+        write_pipeline_event(&mut json, event);
+    }
+    json.raw("]");
     json.raw("}}");
     json.finish()
 }

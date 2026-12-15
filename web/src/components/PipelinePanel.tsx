@@ -1,5 +1,24 @@
-import type { PipelineState } from '../engine';
+import type { PipelineEvent, PipelineState } from '../engine';
 import { hex, hexAddress, hexByte } from '../format';
+
+function eventLabel(type: PipelineEvent['type']): string {
+  switch (type) {
+    case 'fetch': return 'BIU FETCH';
+    case 'consume': return 'EU CONSUME';
+    case 'flush': return 'QUEUE FLUSH';
+  }
+}
+
+function eventDetail(event: PipelineEvent): string {
+  switch (event.type) {
+    case 'fetch':
+      return `${hex(event.cs)}:${hex(event.offset)} ← ${event.bytes.map(hexByte).join(' ')}`;
+    case 'consume':
+      return `${hex(event.cs)}:${hex(event.ip)} (${hexAddress(event.physicalAddress)}h) → ${hexByte(event.byte)}`;
+    case 'flush':
+      return `${hex(event.cs)}:${hex(event.target)} (${event.discarded} discarded)`;
+  }
+}
 
 type Props = {
   pipeline: PipelineState | null;
@@ -115,33 +134,26 @@ export function PipelinePanel({ pipeline, cs, ip, status }: Props) {
           </div>
         </dl>
 
-        <p className="group-label">Last BIU events</p>
-        <dl className="pipeline-events">
-          <div className="pipeline-event">
-            <dt>Fetch</dt>
-            <dd className="mono">
-              {queue.lastFetch
-                ? `${hex(queue.lastFetch.cs)}:${hex(queue.lastFetch.offset)} ← ${queue.lastFetch.bytes.map(hexByte).join(' ')}`
-                : 'none'}
-            </dd>
-          </div>
-          <div className="pipeline-event">
-            <dt>Consume</dt>
-            <dd className="mono">
-              {queue.lastConsumed
-                ? `${hex(queue.lastConsumed.cs)}:${hex(queue.lastConsumed.ip)} (${hexAddress(queue.lastConsumed.physicalAddress)}h) → ${hexByte(queue.lastConsumed.byte)}`
-                : 'none'}
-            </dd>
-          </div>
-          <div className="pipeline-event">
-            <dt>Flush</dt>
-            <dd className="mono">
-              {queue.lastFlush
-                ? `${hex(queue.lastFlush.cs)}:${hex(queue.lastFlush.target)} (${queue.lastFlush.discarded} discarded)`
-                : 'none'}
-            </dd>
-          </div>
-        </dl>
+        <p className="group-label">Recent Pipeline Activity</p>
+        {queue.events.length === 0 ? (
+          <p className="muted small pipeline-events-empty" data-testid="pipeline-events-empty">
+            No pipeline events yet.
+          </p>
+        ) : (
+          <ol className="pipeline-events" aria-label="Recent pipeline activity" data-testid="pipeline-events">
+            {queue.events.map((event, index) => (
+              <li
+                key={index}
+                className={`pipeline-event pipeline-event-${event.type}`}
+                data-testid="pipeline-event"
+                data-event-type={event.type}
+              >
+                <span className="pipeline-event-label">{eventLabel(event.type)}</span>
+                <span className="mono pipeline-event-detail">{eventDetail(event)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
     </section>
   );
