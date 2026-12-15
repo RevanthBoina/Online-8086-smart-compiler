@@ -5,6 +5,7 @@ use crate::memory::Memory;
 use std::collections::VecDeque;
 
 pub const QUEUE_CAPACITY: usize = 6;
+pub const EVENT_HISTORY_LIMIT: usize = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueueEntry {
@@ -29,6 +30,13 @@ pub struct FlushEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PipelineEvent {
+    Fetch(FetchEvent),
+    Consume(QueueEntry),
+    Flush(FlushEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefetchQueue {
     pub fetch_segment: u16,
     pub next_fetch_offset: u16,
@@ -41,6 +49,7 @@ pub struct PrefetchQueue {
     pub last_fetch: Option<FetchEvent>,
     pub last_flush: Option<FlushEvent>,
     pub last_consumed: Option<QueueEntry>,
+    pub events: VecDeque<PipelineEvent>,
 }
 
 impl PrefetchQueue {
@@ -57,8 +66,17 @@ impl PrefetchQueue {
             last_fetch: None,
             last_flush: None,
             last_consumed: None,
+            events: VecDeque::with_capacity(EVENT_HISTORY_LIMIT),
         }
     }
+
+    fn record_event(&mut self, event: PipelineEvent) {
+        if self.events.len() == EVENT_HISTORY_LIMIT {
+            self.events.pop_front();
+        }
+        self.events.push_back(event);
+    }
+
     /// Perform at most one BIU fetch. Only fetch when two slots are free; an
     /// odd starting offset fetches one byte before subsequent aligned words.
     pub fn fetch(&mut self, memory: &Memory) -> bool {
@@ -87,11 +105,13 @@ impl PrefetchQueue {
         }
         self.fetch_count = self.fetch_count.saturating_add(1);
         self.fetched_bytes = self.fetched_bytes.saturating_add(count as u64);
-        self.last_fetch = Some(FetchEvent {
+        let event = FetchEvent {
             cs: self.fetch_segment,
             offset,
             bytes,
-        });
+        };
+        self.last_fetch = Some(event.clone());
+        self.record_event(PipelineEvent::Fetch(event));
         true
     }
     pub fn consume(&mut self) -> Option<QueueEntry> {
@@ -99,6 +119,7 @@ impl PrefetchQueue {
             Some(entry) => {
                 self.consumed_bytes = self.consumed_bytes.saturating_add(1);
                 self.last_consumed = Some(entry);
+                self.record_event(PipelineEvent::Consume(entry));
                 Some(entry)
             }
             None => {
@@ -113,10 +134,12 @@ impl PrefetchQueue {
         self.fetch_segment = cs;
         self.next_fetch_offset = target;
         self.flush_count = self.flush_count.saturating_add(1);
-        self.last_flush = Some(FlushEvent {
+        let event = FlushEvent {
             cs,
             target,
             discarded,
-        });
+        };
+        self.last_flush = Some(event.clone());
+        self.record_event(PipelineEvent::Flush(event));
     }
 }

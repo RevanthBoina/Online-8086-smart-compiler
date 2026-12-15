@@ -309,15 +309,21 @@ describe('8086 Smart Compiler workspace', () => {
 
     expect(screen.getByTestId('pipeline-stage')).toHaveTextContent('ready');
     expect(screen.getByTestId('pipeline-occupancy')).toHaveTextContent('0/6 B');
+    expect(screen.getByTestId('pipeline-events-empty')).toHaveTextContent('No pipeline events yet.');
 
     fireEvent.click(screen.getByTestId('control-step'));
     await waitFor(() => expect(screen.getByTestId('pipeline-instruction')).toHaveTextContent('MOV'));
     expect(screen.getByTestId('pipeline-bytes')).toHaveTextContent('B8 05 00');
     expect(screen.getByTestId('pipeline-consumed-bytes')).toHaveTextContent('3 B');
+    const timelineEvents = screen.getAllByTestId('pipeline-event');
+    expect(timelineEvents[0]).toHaveTextContent('BIU FETCH');
+    expect(timelineEvents.some(item => item.textContent?.includes('EU CONSUME'))).toBe(true);
+    expect(timelineEvents.some(item => item.textContent?.includes('B8'))).toBe(true);
 
     fireEvent.click(screen.getByTestId('control-back'));
     await waitFor(() => expect(screen.getByTestId('pipeline-stage')).toHaveTextContent('ready'));
     expect(screen.getByTestId('pipeline-consumed-bytes')).toHaveTextContent('0 B');
+    expect(screen.getByTestId('pipeline-events-empty')).toHaveTextContent('No pipeline events yet.');
   });
 
   it('resumes interactive DOS input only when initiated by Run', async () => {
