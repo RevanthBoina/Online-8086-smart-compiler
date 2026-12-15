@@ -912,7 +912,7 @@ fn consolidated_8086_instruction_families_execute_from_encoded_memory() {
         "MOV AX, 0BEEFh\n",
         "finish: HLT",
     ));
-    assert_eq!(control.registers().ax, 6);
+    assert_eq!(control.registers().ax, 0x0206);
     assert_eq!(control.registers().bx, 4);
     assert_eq!(control.registers().cx, 0);
     assert_eq!(control.cpu().output, "K");
