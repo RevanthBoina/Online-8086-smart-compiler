@@ -8,7 +8,8 @@ use assembly_engine::wasm::{
     engine_alloc, engine_assemble, engine_clear_session, engine_continue, engine_dealloc,
     engine_hard_step_limit, engine_history, engine_live_allocations, engine_memory_size,
     engine_read_memory, engine_reset, engine_reset_allocator, engine_run, engine_session_state,
-    engine_set_history_limit, engine_step, engine_supported_mnemonics, JSON_HEADER_BYTES,
+    engine_set_history_limit, engine_step, engine_submit_input, engine_supported_mnemonics,
+    JSON_HEADER_BYTES,
 };
 
 /// Minimal JSON field reader, so the tests do not depend on a JSON crate.
@@ -343,4 +344,36 @@ fn encoding_is_non_mutating_and_reports_binary() {
     );
     assert_eq!(before, read_result(engine_session_state()));
     engine_reset_allocator();
+}
+
+#[test]
+fn pipeline_state_and_interactive_input_cross_the_wasm_boundary() {
+    engine_reset_allocator();
+    assemble("MOV AH, 01h\nINT 21h\nHLT");
+    let waiting = read_result(engine_run(10));
+    assert!(
+        waiting.contains("\"status\":\"waiting-for-input\""),
+        "{waiting}"
+    );
+    assert!(waiting.contains("\"pipeline\":{"), "{waiting}");
+    assert!(waiting.contains("\"capacity\":6"), "{waiting}");
+    assert!(
+        waiting.contains("\"pendingInput\":{\"kind\":\"char-echo\""),
+        "{waiting}"
+    );
+    let input = b"Q";
+    let ptr = engine_alloc(input.len());
+    let resumed = unsafe {
+        std::ptr::copy_nonoverlapping(input.as_ptr(), ptr, input.len());
+        let output = read_result(engine_submit_input(ptr, input.len()));
+        engine_dealloc(ptr, input.len());
+        output
+    };
+    assert!(resumed.contains("\"al\":81"), "{resumed}");
+    assert!(resumed.contains("\"output\":\"Q\""), "{resumed}");
+    assert!(resumed.contains("\"pendingInput\":null"), "{resumed}");
+    let done = read_result(engine_run(10));
+    assert!(done.contains("\"status\":\"halted\""), "{done}");
+    engine_reset_allocator();
+    assert_eq!(engine_live_allocations(), 0);
 }

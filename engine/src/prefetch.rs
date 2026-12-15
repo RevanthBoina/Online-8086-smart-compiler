@@ -34,6 +34,9 @@ pub struct PrefetchQueue {
     pub next_fetch_offset: u16,
     pub entries: VecDeque<QueueEntry>,
     pub fetch_count: u64,
+    pub fetched_bytes: u64,
+    pub consumed_bytes: u64,
+    pub flush_count: u64,
     pub empty_wait_count: u64,
     pub last_fetch: Option<FetchEvent>,
     pub last_flush: Option<FlushEvent>,
@@ -47,6 +50,9 @@ impl PrefetchQueue {
             next_fetch_offset: ip,
             entries: VecDeque::with_capacity(QUEUE_CAPACITY),
             fetch_count: 0,
+            fetched_bytes: 0,
+            consumed_bytes: 0,
+            flush_count: 0,
             empty_wait_count: 0,
             last_fetch: None,
             last_flush: None,
@@ -80,6 +86,7 @@ impl PrefetchQueue {
             self.next_fetch_offset = ip.wrapping_add(1);
         }
         self.fetch_count = self.fetch_count.saturating_add(1);
+        self.fetched_bytes = self.fetched_bytes.saturating_add(count as u64);
         self.last_fetch = Some(FetchEvent {
             cs: self.fetch_segment,
             offset,
@@ -90,6 +97,7 @@ impl PrefetchQueue {
     pub fn consume(&mut self) -> Option<QueueEntry> {
         match self.entries.pop_front() {
             Some(entry) => {
+                self.consumed_bytes = self.consumed_bytes.saturating_add(1);
                 self.last_consumed = Some(entry);
                 Some(entry)
             }
@@ -104,6 +112,7 @@ impl PrefetchQueue {
         self.entries.clear();
         self.fetch_segment = cs;
         self.next_fetch_offset = target;
+        self.flush_count = self.flush_count.saturating_add(1);
         self.last_flush = Some(FlushEvent {
             cs,
             target,

@@ -17,7 +17,10 @@
 
 use std::collections::VecDeque;
 
-use crate::cpu::{Cpu, CpuStatus, Pipeline};
+use crate::cpu::{Cpu, CpuStatus, PendingInput, Pipeline, StepOutcome};
+pub use crate::cpu::{
+    InputKind, PendingInput as PendingInputRequest, StepOutcome as ExecutionOutcome,
+};
 use crate::faults::RuntimeFault;
 
 pub use crate::faults::RuntimeFault as Fault;
@@ -46,6 +49,9 @@ pub enum ExecutionStatus {
     /// A bounded run stopped because its requested step count was executed.
     /// The session is resumable.
     Paused,
+    /// Execution paused on a DOS INT 21h keyboard input request.
+    /// The session is resumable via [`ExecutionSession::submit_input`].
+    WaitingForInput,
     /// A HLT instruction stopped execution.
     Halted,
     /// DOS function 4Ch terminated the program.
@@ -67,7 +73,10 @@ impl ExecutionStatus {
 
     /// True when another instruction can be executed.
     pub const fn is_resumable(self) -> bool {
-        matches!(self, Self::Ready | Self::Running | Self::Paused)
+        matches!(
+            self,
+            Self::Ready | Self::Running | Self::Paused | Self::WaitingForInput
+        )
     }
 
     /// Stable machine-readable name used by the JSON boundary.
@@ -76,6 +85,7 @@ impl ExecutionStatus {
             Self::Ready => "ready",
             Self::Running => "running",
             Self::Paused => "paused",
+            Self::WaitingForInput => "waiting-for-input",
             Self::Halted => "halted",
             Self::Terminated => "terminated",
             Self::Faulted => "faulted",
@@ -218,7 +228,14 @@ impl ExecutionSession {
     }
 
     /// Rewind only within the retained history, even after a terminal state.
+    /// When waiting on keyboard input, cancels the pending request without
+    /// discarding the previous completed instruction.
     pub fn step_back(&mut self) -> bool {
+        if self.cpu.cancel_pending_input() {
+            self.fault = None;
+            self.status = ExecutionStatus::Paused;
+            return true;
+        }
         let Some(record) = self.history.pop_back() else {
             return false;
         };
@@ -236,6 +253,9 @@ impl ExecutionSession {
         program: AssembledProgram,
         symbols: Vec<SymbolInfo>,
     ) -> Result<(), String> {
+        if self.status == ExecutionStatus::WaitingForInput {
+            return Err("Cannot apply source changes while waiting for keyboard input".into());
+        }
         let old = self.cpu.program();
         if old.origin != program.origin || old.entry != program.entry {
             return Err("Program origin or entry point changed".into());
@@ -299,6 +319,10 @@ impl ExecutionSession {
         &self.cpu
     }
 
+    pub fn pending_input(&self) -> Option<&PendingInput> {
+        self.cpu.pending_input()
+    }
+
     pub fn registers(&self) -> &Registers {
         &self.cpu.registers
     }
@@ -353,8 +377,9 @@ impl ExecutionSession {
         self.dropped_history
     }
 
-    /// Execute exactly one instruction.
-    pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
+    /// Execute at most one instruction, returning `WaitingForInput` when a
+    /// DOS keyboard service pauses execution before advancing `IP`.
+    pub fn step_outcome(&mut self) -> Result<StepOutcome, RuntimeFault> {
         if self.status.is_terminal() {
             return Err(match self.status {
                 ExecutionStatus::Faulted => self
@@ -365,22 +390,33 @@ impl ExecutionSession {
                 _ => RuntimeFault::ExecutionFinished,
             });
         }
+        if self.status == ExecutionStatus::WaitingForInput {
+            if let Some(request) = self.cpu.pending_input().cloned() {
+                return Ok(StepOutcome::WaitingForInput(request));
+            }
+        }
         if self.cpu.step_count >= u64::from(HARD_STEP_LIMIT) {
             self.status = ExecutionStatus::StepLimitReached;
             return Err(RuntimeFault::StepLimitExceeded);
         }
 
-        match self.cpu.step() {
-            Ok(mut record) => {
+        match self.cpu.step_outcome() {
+            Ok(StepOutcome::Completed(mut record)) => {
                 record.source_revision = self.revision;
                 self.status = match self.cpu.status {
                     CpuStatus::Halted => ExecutionStatus::Halted,
                     CpuStatus::Terminated => ExecutionStatus::Terminated,
                     CpuStatus::Faulted => ExecutionStatus::Faulted,
+                    CpuStatus::WaitingForInput => ExecutionStatus::WaitingForInput,
                     CpuStatus::Ready | CpuStatus::Running => ExecutionStatus::Running,
                 };
                 self.push_history(record.clone());
-                Ok(record)
+                Ok(StepOutcome::Completed(record))
+            }
+            Ok(StepOutcome::WaitingForInput(request)) => {
+                self.status = ExecutionStatus::WaitingForInput;
+                self.fault = None;
+                Ok(StepOutcome::WaitingForInput(request))
             }
             Err(fault) => {
                 let fault = fault.with_location(self.cpu.fault_location());
@@ -389,6 +425,35 @@ impl ExecutionSession {
                 Err(fault)
             }
         }
+    }
+
+    /// Execute exactly one instruction.
+    pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
+        match self.step_outcome()? {
+            StepOutcome::Completed(record) => Ok(record),
+            StepOutcome::WaitingForInput(_) => Err(RuntimeFault::execution_error(
+                self.cpu.ip,
+                "waiting-for-input",
+                "Execution is waiting for keyboard input",
+            )),
+        }
+    }
+
+    /// Supply keyboard input to complete a pending DOS INT 21h input call.
+    pub fn submit_input(&mut self, bytes: &[u8]) -> Result<StepRecord, RuntimeFault> {
+        if self.status != ExecutionStatus::WaitingForInput {
+            return Err(RuntimeFault::execution_error(
+                self.cpu.ip,
+                "no-pending-input",
+                "Execution is not waiting for keyboard input",
+            ));
+        }
+        let mut record = self.cpu.submit_input(bytes)?;
+        record.source_revision = self.revision;
+        self.status = ExecutionStatus::Running;
+        self.fault = None;
+        self.push_history(record.clone());
+        Ok(record)
     }
 
     fn push_history(&mut self, record: StepRecord) {
@@ -401,11 +466,11 @@ impl ExecutionSession {
 
     /// Run at most `max_steps` instructions.
     ///
-    /// Stops early on HLT, a fault or the hard limit. When the caller's budget
-    /// is exhausted first, the session becomes [`ExecutionStatus::Paused`] and
-    /// remains resumable.
+    /// Stops early on HLT, interactive input wait, a fault or the hard limit.
+    /// When the caller's budget is exhausted first, the session becomes
+    /// [`ExecutionStatus::Paused`] and remains resumable.
     pub fn run(&mut self, max_steps: u32) -> ExecutionStatus {
-        if self.status.is_terminal() {
+        if self.status.is_terminal() || self.status == ExecutionStatus::WaitingForInput {
             return self.status;
         }
         let budget = u64::from(max_steps.min(HARD_STEP_LIMIT));
@@ -421,11 +486,14 @@ impl ExecutionSession {
             .min(u64::from(HARD_STEP_LIMIT));
 
         while self.cpu.step_count < end {
-            match self.step() {
-                Ok(_) => {
+            match self.step_outcome() {
+                Ok(StepOutcome::Completed(_)) => {
                     if self.status.is_terminal() {
                         return self.status;
                     }
+                }
+                Ok(StepOutcome::WaitingForInput(_)) => {
+                    return ExecutionStatus::WaitingForInput;
                 }
                 Err(RuntimeFault::StepLimitExceeded) => {
                     self.status = ExecutionStatus::StepLimitReached;

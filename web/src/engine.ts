@@ -12,10 +12,65 @@ export type ExecutionStatus =
   | 'ready'
   | 'running'
   | 'paused'
+  | 'waiting-for-input'
   | 'halted'
   | 'terminated'
   | 'faulted'
   | 'step-limit-reached';
+
+export type QueueEntry = {
+  cs: number;
+  ip: number;
+  physicalAddress: number;
+  byte: number;
+};
+
+export type FetchEvent = {
+  cs: number;
+  offset: number;
+  bytes: number[];
+};
+
+export type FlushEvent = {
+  cs: number;
+  target: number;
+  discarded: number;
+};
+
+export type PrefetchQueueState = {
+  capacity: number;
+  length: number;
+  fetchSegment: number;
+  nextFetchOffset: number;
+  fetchCount: number;
+  fetchedBytes: number;
+  consumedBytes: number;
+  flushCount: number;
+  emptyWaitCount: number;
+  entries: QueueEntry[];
+  lastFetch: FetchEvent | null;
+  lastFlush: FlushEvent | null;
+  lastConsumed: QueueEntry | null;
+};
+
+export type PipelineState = {
+  stage: string;
+  instructionAddress: number | null;
+  instruction: string | null;
+  bytes: number[];
+  queue: PrefetchQueueState;
+};
+
+export type PendingInputKind = 'char-echo' | 'char-no-echo' | 'buffered-line';
+
+export type PendingInput = {
+  kind: PendingInputKind;
+  echo: boolean;
+  maxLength: number;
+  bufferSegment: number | null;
+  bufferOffset: number | null;
+  instructionAddress: number;
+};
 
 export type Registers = {
   ax: number; bx: number; cx: number; dx: number;
@@ -176,7 +231,153 @@ export type SessionState = {
   droppedHistory: number;
   historyLength: number;
   lastStep: StepRecord | null;
+  pipeline: PipelineState | null;
+  pendingInput: PendingInput | null;
 };
+
+function isFiniteNonNegative(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function parseQueueEntry(value: unknown): QueueEntry {
+  if (!value || typeof value !== 'object') throw new EngineError('corrupt', 'Invalid queue entry.');
+  const entry = value as Record<string, unknown>;
+  if (
+    !isFiniteNonNegative(entry.cs) ||
+    !isFiniteNonNegative(entry.ip) ||
+    !isFiniteNonNegative(entry.physicalAddress) ||
+    !isFiniteNonNegative(entry.byte)
+  ) {
+    throw new EngineError('corrupt', 'Invalid queue entry fields.');
+  }
+  return {
+    cs: entry.cs,
+    ip: entry.ip,
+    physicalAddress: entry.physicalAddress,
+    byte: entry.byte,
+  };
+}
+
+function parsePipeline(value: unknown): PipelineState | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object') throw new EngineError('corrupt', 'Invalid pipeline state.');
+  const p = value as Record<string, unknown>;
+  if (
+    typeof p.stage !== 'string' ||
+    !(p.instructionAddress === null || isFiniteNonNegative(p.instructionAddress)) ||
+    !(p.instruction === null || typeof p.instruction === 'string') ||
+    !Array.isArray(p.bytes) ||
+    !p.bytes.every(isFiniteNonNegative) ||
+    !p.queue ||
+    typeof p.queue !== 'object'
+  ) {
+    throw new EngineError('corrupt', 'Invalid pipeline metadata.');
+  }
+  const q = p.queue as Record<string, unknown>;
+  if (
+    !isFiniteNonNegative(q.capacity) ||
+    !isFiniteNonNegative(q.length) ||
+    !isFiniteNonNegative(q.fetchSegment) ||
+    !isFiniteNonNegative(q.nextFetchOffset) ||
+    !isFiniteNonNegative(q.fetchCount) ||
+    !isFiniteNonNegative(q.fetchedBytes) ||
+    !isFiniteNonNegative(q.consumedBytes) ||
+    !isFiniteNonNegative(q.flushCount) ||
+    !isFiniteNonNegative(q.emptyWaitCount) ||
+    !Array.isArray(q.entries)
+  ) {
+    throw new EngineError('corrupt', 'Invalid prefetch queue metadata.');
+  }
+  let lastFetch: FetchEvent | null = null;
+  if (q.lastFetch !== null && q.lastFetch !== undefined) {
+    if (typeof q.lastFetch !== 'object') throw new EngineError('corrupt', 'Invalid lastFetch event.');
+    const fetch = q.lastFetch as Record<string, unknown>;
+    if (
+      !isFiniteNonNegative(fetch.cs) ||
+      !isFiniteNonNegative(fetch.offset) ||
+      !Array.isArray(fetch.bytes) ||
+      !fetch.bytes.every(isFiniteNonNegative)
+    ) {
+      throw new EngineError('corrupt', 'Invalid lastFetch fields.');
+    }
+    lastFetch = { cs: fetch.cs, offset: fetch.offset, bytes: fetch.bytes };
+  }
+  let lastFlush: FlushEvent | null = null;
+  if (q.lastFlush !== null && q.lastFlush !== undefined) {
+    if (typeof q.lastFlush !== 'object') throw new EngineError('corrupt', 'Invalid lastFlush event.');
+    const flush = q.lastFlush as Record<string, unknown>;
+    if (
+      !isFiniteNonNegative(flush.cs) ||
+      !isFiniteNonNegative(flush.target) ||
+      !isFiniteNonNegative(flush.discarded)
+    ) {
+      throw new EngineError('corrupt', 'Invalid lastFlush fields.');
+    }
+    lastFlush = { cs: flush.cs, target: flush.target, discarded: flush.discarded };
+  }
+  const lastConsumed =
+    q.lastConsumed === null || q.lastConsumed === undefined ? null : parseQueueEntry(q.lastConsumed);
+  return {
+    stage: p.stage,
+    instructionAddress: p.instructionAddress as number | null,
+    instruction: p.instruction as string | null,
+    bytes: p.bytes,
+    queue: {
+      capacity: q.capacity,
+      length: q.length,
+      fetchSegment: q.fetchSegment,
+      nextFetchOffset: q.nextFetchOffset,
+      fetchCount: q.fetchCount,
+      fetchedBytes: q.fetchedBytes,
+      consumedBytes: q.consumedBytes,
+      flushCount: q.flushCount,
+      emptyWaitCount: q.emptyWaitCount,
+      entries: q.entries.map(parseQueueEntry),
+      lastFetch,
+      lastFlush,
+      lastConsumed,
+    },
+  };
+}
+
+function parsePendingInput(value: unknown): PendingInput | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object') throw new EngineError('corrupt', 'Invalid pending input state.');
+  const input = value as Record<string, unknown>;
+  if (
+    (input.kind !== 'char-echo' && input.kind !== 'char-no-echo' && input.kind !== 'buffered-line') ||
+    typeof input.echo !== 'boolean' ||
+    !isFiniteNonNegative(input.maxLength) ||
+    !(input.bufferSegment === null || isFiniteNonNegative(input.bufferSegment)) ||
+    !(input.bufferOffset === null || isFiniteNonNegative(input.bufferOffset)) ||
+    !isFiniteNonNegative(input.instructionAddress)
+  ) {
+    throw new EngineError('corrupt', 'Invalid pending input fields.');
+  }
+  return {
+    kind: input.kind,
+    echo: input.echo,
+    maxLength: input.maxLength,
+    bufferSegment: input.bufferSegment as number | null,
+    bufferOffset: input.bufferOffset as number | null,
+    instructionAddress: input.instructionAddress,
+  };
+}
+
+function parseSessionState(payload: unknown): SessionState {
+  if (!payload || typeof payload !== 'object') {
+    throw new EngineError('corrupt', 'Invalid session response.');
+  }
+  const record = payload as Record<string, unknown>;
+  if (record.kind === 'no-session') {
+    return record as unknown as SessionState;
+  }
+  return {
+    ...(record as unknown as SessionState),
+    pipeline: parsePipeline(record.pipeline),
+    pendingInput: parsePendingInput(record.pendingInput),
+  };
+}
 
 export type MemoryWindow = {
   address: number;
@@ -199,6 +400,7 @@ type EngineExports = {
   engine_session_state: () => number;
   engine_step: () => number;
   engine_step_back: () => number;
+  engine_submit_input: (pointer: number, length: number) => number;
   engine_apply_source: (pointer: number, length: number) => number;
   engine_run: (steps: number) => number;
   engine_continue: () => number;
@@ -255,7 +457,7 @@ export class Engine {
     }
     for (const name of [
       'engine_alloc', 'engine_dealloc', 'engine_assemble', 'engine_encode', 'engine_session_state',
-      'engine_step', 'engine_step_back', 'engine_apply_source', 'engine_run', 'engine_continue', 'engine_reset',
+      'engine_step', 'engine_step_back', 'engine_submit_input', 'engine_apply_source', 'engine_run', 'engine_continue', 'engine_reset',
       'engine_history', 'engine_read_memory', 'engine_set_history_limit', 'memory',
     ] as const) {
       if (!(name in wasm)) throw new EngineError('corrupt', `The WebAssembly module is missing ${name}.`);
@@ -327,27 +529,47 @@ export class Engine {
   }
 
   stepBack(): SessionState {
-    return this.take(this.exports.engine_step_back()) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_step_back()));
   }
 
   sessionState(): SessionState {
-    return this.take(this.exports.engine_session_state()) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_session_state()));
   }
 
   step(): SessionState {
-    return this.take(this.exports.engine_step()) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_step()));
+  }
+
+  submitInput(input: string | Uint8Array): SessionState {
+    const bytes = typeof input === 'string' ? encoder.encode(input) : input;
+    const decode = (pointer: number): SessionState => {
+      const payload = this.take(this.exports.engine_submit_input(pointer, bytes.length)) as Record<string, unknown>;
+      if (payload && typeof payload.kind === 'string' && payload.kind !== 'no-session') {
+        throw new EngineError('runtime', String(payload.message ?? 'Input submission failed.'));
+      }
+      return parseSessionState(payload);
+    };
+    if (bytes.length === 0) return decode(0);
+    const pointer = this.exports.engine_alloc(bytes.length);
+    if (!pointer) throw new EngineError('runtime', 'The engine could not allocate input memory.');
+    try {
+      new Uint8Array(this.exports.memory.buffer, pointer, bytes.length).set(bytes);
+      return decode(pointer);
+    } finally {
+      this.exports.engine_dealloc(pointer, bytes.length);
+    }
   }
 
   run(steps: number): SessionState {
-    return this.take(this.exports.engine_run(steps)) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_run(steps)));
   }
 
   continueRunning(): SessionState {
-    return this.take(this.exports.engine_continue()) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_continue()));
   }
 
   reset(): SessionState {
-    return this.take(this.exports.engine_reset()) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_reset()));
   }
 
   clearSession(): void {
@@ -361,7 +583,7 @@ export class Engine {
   }
 
   setHistoryLimit(limit: number): SessionState {
-    return this.take(this.exports.engine_set_history_limit(limit)) as SessionState;
+    return parseSessionState(this.take(this.exports.engine_set_history_limit(limit)));
   }
 
   readMemory(address: number, length: number): MemoryWindow {

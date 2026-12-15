@@ -9,7 +9,7 @@
 //! model produce an explicit [`RuntimeFault::UnsupportedInstruction`] fault
 //! rather than being silently skipped.
 
-use crate::cpu::{Cpu, CpuStatus};
+use crate::cpu::{Cpu, CpuStatus, InputKind, PendingInput};
 use crate::faults::RuntimeFault;
 use crate::flags::Flags;
 use crate::instruction::{AssembledInstruction, Mnemonic, Register, ResolvedOperand, Size};
@@ -313,7 +313,23 @@ impl Cpu {
                 format!("unsupported interrupt {vector:02X}h"),
             ));
         }
-        match self.registers.read(Register::Ah) {
+        let function = self.registers.read(Register::Ah);
+        match function {
+            0x01 | 0x08 => {
+                self.pending_request = Some(PendingInput {
+                    kind: if function == 0x01 {
+                        InputKind::CharWithEcho
+                    } else {
+                        InputKind::CharWithoutEcho
+                    },
+                    echo: function == 0x01,
+                    max_length: 1,
+                    buffer_segment: None,
+                    buffer_offset: None,
+                    instruction_address: ins.address,
+                });
+                return Ok(());
+            }
             0x02 => self
                 .output
                 .push(self.registers.read(Register::Dl) as u8 as char),
@@ -339,11 +355,27 @@ impl Cpu {
                 }
                 self.output.extend(bytes.into_iter().map(char::from));
             }
+            0x0a => {
+                let max_len = self.memory.read_byte(self.registers.ds, self.registers.dx);
+                if max_len == 0 {
+                    self.advance(ins.size);
+                    return Ok(());
+                }
+                self.pending_request = Some(PendingInput {
+                    kind: InputKind::BufferedLine,
+                    echo: true,
+                    max_length: usize::from(max_len - 1),
+                    buffer_segment: Some(self.registers.ds),
+                    buffer_offset: Some(self.registers.dx),
+                    instruction_address: ins.address,
+                });
+                return Ok(());
+            }
             0x4c => {
                 self.exit_code = Some(self.registers.read(Register::Al) as u8);
                 self.status = CpuStatus::Terminated;
             }
-            function => {
+            _ => {
                 return Err(RuntimeFault::execution_error(
                     ins.address,
                     "unsupported-dos-function",

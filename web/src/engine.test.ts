@@ -212,4 +212,50 @@ describe('engine ABI v4', () => {
     engine.dispose();
     expect(engine.liveAllocations()).toBe(0);
   });
+
+  it('exposes pipeline state and restores it on step back', async () => {
+    const engine = await realEngine();
+    engine.assemble('CMP AX, 0\nJE target\nNOP\ntarget: MOV BX, 7\nHLT');
+    const initial = engine.sessionState();
+    expect(initial.pipeline?.stage).toBe('ready');
+    expect(initial.pipeline?.queue.capacity).toBe(6);
+    expect(initial.pipeline?.queue.length).toBe(0);
+
+    const afterCmp = engine.step();
+    expect(afterCmp.pipeline?.instruction).toBe('CMP');
+    expect(afterCmp.pipeline?.queue.fetchedBytes).toBeGreaterThan(0);
+    expect(afterCmp.pipeline?.queue.consumedBytes).toBe(4);
+    expect(afterCmp.pipeline?.queue.flushCount).toBe(0);
+
+    const afterJump = engine.step();
+    expect(afterJump.pipeline?.queue.flushCount).toBe(1);
+    expect(afterJump.pipeline?.queue.lastFlush?.discarded).toBeGreaterThan(0);
+    expect(afterJump.pipeline?.queue.entries).toHaveLength(0);
+
+    const rewound = engine.stepBack();
+    expect(rewound.pipeline).toEqual(afterCmp.pipeline);
+    engine.dispose();
+  });
+
+  it('handles interactive DOS keyboard input across the WASM boundary', async () => {
+    const engine = await realEngine();
+    engine.assemble('buf: DB 4, 0, 0, 0, 0, 0\nMOV AH, 01h\nINT 21h\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT');
+    const waitChar = engine.run(10);
+    expect(waitChar.status).toBe('waiting-for-input');
+    expect(waitChar.pendingInput?.kind).toBe('char-echo');
+    const afterChar = engine.submitInput('Q');
+    expect(afterChar.registers.al).toBe(0x51);
+    expect(afterChar.output).toBe('Q');
+    expect(afterChar.pendingInput).toBeNull();
+
+    const waitLine = engine.run(10);
+    expect(waitLine.status).toBe('waiting-for-input');
+    expect(waitLine.pendingInput?.kind).toBe('buffered-line');
+    expect(waitLine.pendingInput?.maxLength).toBe(3);
+    const afterLine = engine.submitInput('');
+    expect(afterLine.lastStep?.memoryChanges.length).toBeGreaterThan(0);
+    expect(engine.readMemory(0, 6).bytes.slice(0, 3)).toEqual([4, 0, 0x0d]);
+    expect(engine.run(10).status).toBe('halted');
+    engine.dispose();
+  });
 });

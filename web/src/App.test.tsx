@@ -299,4 +299,55 @@ describe('8086 Smart Compiler workspace', () => {
     fireEvent.change(screen.getByLabelText('Load an example program'), { target: { value: 'loop' } });
     expect((screen.getByLabelText('assembly source') as HTMLTextAreaElement).value).toContain('again:');
   });
+
+  it('displays live pipeline state and restores it on step back', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), { target: { value: 'MOV AX, 5\nHLT' } });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    openPanel('Pipeline');
+
+    expect(screen.getByTestId('pipeline-stage')).toHaveTextContent('ready');
+    expect(screen.getByTestId('pipeline-occupancy')).toHaveTextContent('0/6 B');
+
+    fireEvent.click(screen.getByTestId('control-step'));
+    await waitFor(() => expect(screen.getByTestId('pipeline-instruction')).toHaveTextContent('MOV'));
+    expect(screen.getByTestId('pipeline-bytes')).toHaveTextContent('B8 05 00');
+    expect(screen.getByTestId('pipeline-consumed-bytes')).toHaveTextContent('3 B');
+
+    fireEvent.click(screen.getByTestId('control-back'));
+    await waitFor(() => expect(screen.getByTestId('pipeline-stage')).toHaveTextContent('ready'));
+    expect(screen.getByTestId('pipeline-consumed-bytes')).toHaveTextContent('0 B');
+  });
+
+  it('resumes interactive DOS input only when initiated by Run', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'MOV AH, 01h\nINT 21h\nMOV AH, 08h\nINT 21h\nHLT' },
+    });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+
+    // Step mode: submitting input completes only INT 21h and stays resumable.
+    fireEvent.click(screen.getByTestId('control-step'));
+    fireEvent.click(screen.getByTestId('control-step'));
+    await waitFor(() => expect(screen.getByText(/Input required · Open output/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Input required · Open output/ }));
+    fireEvent.change(screen.getByTestId('console-input'), { target: { value: 'A' } });
+    fireEvent.click(screen.getByTestId('console-submit'));
+    await waitFor(() => expect(screen.getByTestId('console-output')).toHaveTextContent('A'));
+    expect(screen.getByTestId('control-step')).toBeEnabled();
+    expect(screen.getByTestId('session-state')).toHaveTextContent('RUNNING');
+
+    // Run mode: submitting input automatically resumes until HLT.
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getByTestId('console-input-prompt')).toHaveTextContent('AH=08h'));
+    fireEvent.change(screen.getByTestId('console-input'), { target: { value: 'Z' } });
+    fireEvent.click(screen.getByTestId('console-submit'));
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('HALTED'));
+    // AH=08h must not echo 'Z'.
+    expect(screen.getByTestId('console-output')).toHaveTextContent(/^A$/);
+    openPanel('CPU');
+    expect(register('AL')).toBe('5A');
+  });
 });

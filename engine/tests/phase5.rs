@@ -117,6 +117,8 @@ fn dos_character_output_and_unimplemented_function_fault() {
     assert_eq!(s.cpu().output, "A");
     assert_eq!(s.cpu().exit_code, Some(7));
     let mut s = session("MOV AH, 01h\nINT 21h");
+    assert_eq!(s.run(10), ExecutionStatus::WaitingForInput);
+    let mut s = session("MOV AH, 0Ch\nINT 21h");
     assert_eq!(s.run(10), ExecutionStatus::Faulted);
     assert_eq!(s.fault().unwrap().kind(), "unsupported-dos-function");
 }

@@ -8,12 +8,14 @@
 //! assumes hexadecimal formatting.
 
 use crate::assembler::{AssemblyResult, ORIGIN};
+use crate::cpu::{PendingInput, Pipeline};
 use crate::diagnostics::Diagnostic;
 use crate::execution::{ExecutionSession, ExecutionStatus, StepRecord};
 use crate::faults::{FaultLocation, RuntimeFault};
 use crate::flags::Flags;
 use crate::instruction::{AssembledProgram, Mnemonic, Register};
 use crate::memory::{MemoryChange, ADDRESS_MASK, MEMORY_SIZE};
+use crate::prefetch::{QueueEntry, QUEUE_CAPACITY};
 use crate::registers::Registers;
 
 /// JSON writer used by [`crate::wasm`].
@@ -273,6 +275,154 @@ pub fn location_json(line: u32, column: u32, length: u32) -> String {
     json.finish()
 }
 
+fn write_byte_array(json: &mut JsonWriter, bytes: &[u8]) {
+    json.raw("[");
+    for (index, byte) in bytes.iter().enumerate() {
+        if index > 0 {
+            json.raw(",");
+        }
+        json.number(*byte);
+    }
+    json.raw("]");
+}
+
+fn write_queue_entry(json: &mut JsonWriter, entry: &QueueEntry) {
+    json.raw("{");
+    json.key("cs").number(entry.cs).raw(",");
+    json.key("ip").number(entry.ip).raw(",");
+    json.key("physicalAddress")
+        .number(entry.physical_address)
+        .raw(",");
+    json.key("byte").number(entry.byte);
+    json.raw("}");
+}
+
+/// Serialise the observable BIU/EU pipeline and six-byte prefetch queue state.
+pub fn pipeline_json(pipeline: &Pipeline) -> String {
+    let queue = &pipeline.queue;
+    let mut json = JsonWriter::with_capacity(512);
+    json.raw("{");
+    json.key("stage").string(pipeline.stage).raw(",");
+    json.key("instructionAddress");
+    match pipeline.instruction_address {
+        Some(address) => {
+            json.number(address);
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("instruction");
+    match pipeline.instruction {
+        Some(mnemonic) => {
+            json.string(mnemonic.as_str());
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("bytes");
+    write_byte_array(&mut json, &pipeline.bytes);
+    json.raw(",");
+    json.key("queue").raw("{");
+    json.key("capacity").number(QUEUE_CAPACITY).raw(",");
+    json.key("length").number(queue.entries.len()).raw(",");
+    json.key("fetchSegment").number(queue.fetch_segment).raw(",");
+    json.key("nextFetchOffset")
+        .number(queue.next_fetch_offset)
+        .raw(",");
+    json.key("fetchCount").number(queue.fetch_count).raw(",");
+    json.key("fetchedBytes").number(queue.fetched_bytes).raw(",");
+    json.key("consumedBytes")
+        .number(queue.consumed_bytes)
+        .raw(",");
+    json.key("flushCount").number(queue.flush_count).raw(",");
+    json.key("emptyWaitCount")
+        .number(queue.empty_wait_count)
+        .raw(",");
+    json.key("entries").raw("[");
+    for (index, entry) in queue.entries.iter().enumerate() {
+        if index > 0 {
+            json.raw(",");
+        }
+        write_queue_entry(&mut json, entry);
+    }
+    json.raw("],");
+    json.key("lastFetch");
+    match &queue.last_fetch {
+        Some(event) => {
+            json.raw("{");
+            json.key("cs").number(event.cs).raw(",");
+            json.key("offset").number(event.offset).raw(",");
+            json.key("bytes");
+            write_byte_array(&mut json, &event.bytes);
+            json.raw("}");
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("lastFlush");
+    match &queue.last_flush {
+        Some(event) => {
+            json.raw("{");
+            json.key("cs").number(event.cs).raw(",");
+            json.key("target").number(event.target).raw(",");
+            json.key("discarded").number(event.discarded);
+            json.raw("}");
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("lastConsumed");
+    match &queue.last_consumed {
+        Some(entry) => write_queue_entry(&mut json, entry),
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw("}}");
+    json.finish()
+}
+
+/// Serialise a pending DOS interactive keyboard input request.
+pub fn pending_input_json(input: &PendingInput) -> String {
+    let mut json = JsonWriter::with_capacity(192);
+    json.raw("{");
+    json.key("kind").string(input.kind.as_str()).raw(",");
+    json.key("echo").boolean(input.echo).raw(",");
+    json.key("maxLength").number(input.max_length).raw(",");
+    json.key("bufferSegment");
+    match input.buffer_segment {
+        Some(segment) => {
+            json.number(segment);
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("bufferOffset");
+    match input.buffer_offset {
+        Some(offset) => {
+            json.number(offset);
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("instructionAddress")
+        .number(input.instruction_address);
+    json.raw("}");
+    json.finish()
+}
+
 /// Serialise the full state of a session. Bounded by construction: only the
 /// retained history window is emitted.
 pub fn session_json(session: &ExecutionSession) -> String {
@@ -333,6 +483,19 @@ pub fn session_json(session: &ExecutionSession) -> String {
     match session.last_record() {
         Some(record) => {
             json.raw(&step_json(record));
+        }
+        None => {
+            json.raw("null");
+        }
+    }
+    json.raw(",");
+    json.key("pipeline")
+        .raw(&pipeline_json(&session.cpu().pipeline))
+        .raw(",");
+    json.key("pendingInput");
+    match session.pending_input() {
+        Some(input) => {
+            json.raw(&pending_input_json(input));
         }
         None => {
             json.raw("null");

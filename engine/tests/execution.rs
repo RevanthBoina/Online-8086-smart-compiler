@@ -1,6 +1,8 @@
 use assembly_engine::assemble;
+use assembly_engine::cpu::{InputKind, StepOutcome};
 use assembly_engine::execution::{ExecutionSession, ExecutionStatus};
 use assembly_engine::instruction::{AssembledProgram, Mnemonic, Register, ResolvedOperand};
+use assembly_engine::prefetch::PrefetchQueue;
 use assembly_engine::CpuStatus;
 use assembly_engine::{FaultLocation, RuntimeFault, HARD_STEP_LIMIT};
 
@@ -387,23 +389,244 @@ fn unsupported_interrupt_faults_explicitly() {
 }
 
 #[test]
-fn jumps_into_data_or_invalid_offsets_fault() {
-    let mut data = start("JMP data\nMOV AX, 1\ndata: DB 0");
-    assert_eq!(data.run(10), ExecutionStatus::Faulted);
-    assert!(matches!(
-        data.fault(),
-        Some(RuntimeFault::InstructionPointerInData { .. })
-    ));
+fn jumping_into_memory_bytes_executes_decoded_instructions_and_invalid_opcodes_fault() {
+    let mut executable_data = start("JMP data\nMOV AX, 1\ndata: DB 0B8h, 34h, 12h, 0F4h");
+    assert_eq!(executable_data.run(10), ExecutionStatus::Halted);
+    assert_eq!(executable_data.registers().ax, 0x1234);
 
-    let mut invalid = start("JMP 100h");
-    assert_eq!(invalid.run(10), ExecutionStatus::Faulted);
+    let mut invalid_opcode = start("JMP data\nMOV AX, 1\ndata: DB 60h");
+    assert_eq!(invalid_opcode.run(10), ExecutionStatus::Faulted);
     assert_eq!(
-        invalid.fault(),
-        Some(&RuntimeFault::InvalidInstructionPointer {
-            ip: 0x0100,
-            location: None,
-        })
+        invalid_opcode.fault().map(RuntimeFault::kind),
+        Some("invalid-instruction")
     );
+
+    // Zero-filled memory at 0100h decodes as ADD [BX+SI], AL on 8086.
+    let mut zeroes = start("JMP 100h");
+    assert_eq!(zeroes.run(2), ExecutionStatus::Paused);
+    assert_eq!(zeroes.ip(), 0x0102);
+}
+
+#[test]
+fn data_before_between_and_after_instructions_executes_correctly() {
+    let source = concat!(
+        "first: DB 11h\n",
+        "MOV AL, [first]\n",
+        "JMP resume\n",
+        "middle: DB 22h\n",
+        "resume: ADD AL, [middle]\n",
+        "ADD AL, [last]\n",
+        "HLT\n",
+        "last: DB 33h",
+    );
+    let session = halted(source);
+    assert_eq!(session.registers().ax, 0x0066);
+    assert_eq!(session.memory().read_byte(0, 0), 0x11);
+    assert_eq!(session.memory().read_byte(0, 8), 0x22);
+    assert_eq!(session.memory().read_byte(0, 18), 0x33);
+}
+
+#[test]
+fn odd_address_six_byte_instruction_uses_prefetch_queue_without_starvation() {
+    let mut session = start("NOP\nMOV WORD PTR [0FFFFh], 1234h\nHLT");
+    let first = session.step().unwrap();
+    assert_eq!(first.instruction.mnemonic, Mnemonic::Nop);
+    assert_eq!(first.bytes, vec![0x90]);
+    assert_eq!(session.ip(), 1);
+    assert_eq!(session.cpu().pipeline.queue.empty_wait_count, 0);
+
+    let second = session.step().unwrap();
+    assert_eq!(second.ip_before, 1);
+    assert_eq!(second.bytes, vec![0xC7, 0x06, 0xFF, 0xFF, 0x34, 0x12]);
+    assert_eq!(session.memory().read_physical_byte(0xFFFF), 0x34);
+    assert_eq!(session.memory().read_physical_byte(0x0000), 0x12);
+    assert_eq!(session.cpu().pipeline.queue.empty_wait_count, 0);
+    assert_eq!(session.cpu().pipeline.queue.consumed_bytes, 7);
+    assert!(session.cpu().pipeline.queue.entries.len() <= 6);
+
+    let third = session.step().unwrap();
+    assert_eq!(third.instruction.mnemonic, Mnemonic::Hlt);
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+    assert_eq!(session.cpu().pipeline.queue.empty_wait_count, 0);
+    assert_eq!(session.cpu().pipeline.queue.consumed_bytes, 8);
+    assert!(session.cpu().pipeline.queue.fetched_bytes >= 8);
+}
+
+#[test]
+fn queue_starvation_only_occurs_on_direct_empty_consume() {
+    let session = start("NOP\nHLT");
+    let mut queue = PrefetchQueue::new(0, 0);
+    assert!(queue.consume().is_none());
+    assert_eq!(queue.empty_wait_count, 1);
+    assert!(queue.fetch(session.memory()));
+    assert_eq!(queue.consume().unwrap().byte, 0x90);
+    assert_eq!(queue.empty_wait_count, 1);
+}
+
+#[test]
+fn branches_preserve_or_flush_the_prefetch_queue() {
+    let mut not_taken = start("CMP AX, 0\nJNE target\nMOV BX, 5\nHLT\ntarget: MOV BX, 9\nHLT");
+    not_taken.step().unwrap();
+    not_taken.step().unwrap();
+    assert_eq!(not_taken.cpu().pipeline.queue.flush_count, 0);
+    assert!(not_taken.cpu().pipeline.queue.last_flush.is_none());
+    assert!(!not_taken.cpu().pipeline.queue.entries.is_empty());
+    assert_eq!(not_taken.cpu().pipeline.queue.empty_wait_count, 0);
+    assert_eq!(not_taken.run(10), ExecutionStatus::Halted);
+    assert_eq!(not_taken.registers().bx, 5);
+
+    let mut taken = start("CMP AX, 0\nJE target\nMOV BX, 5\nHLT\ntarget: MOV BX, 9\nHLT");
+    taken.step().unwrap();
+    taken.step().unwrap();
+    assert_eq!(taken.cpu().pipeline.queue.flush_count, 1);
+    let flush = taken.cpu().pipeline.queue.last_flush.as_ref().unwrap();
+    assert_eq!(flush.target, 10);
+    assert!(flush.discarded > 0);
+    assert!(taken.cpu().pipeline.queue.entries.is_empty());
+    assert_eq!(taken.cpu().pipeline.queue.empty_wait_count, 0);
+    assert_eq!(taken.run(10), ExecutionStatus::Halted);
+    assert_eq!(taken.registers().bx, 9);
+}
+
+#[test]
+fn jumps_into_interior_instruction_byte_decode_from_memory() {
+    // `JMP 4` (E9 01 00) at 0..3; `MOV AX, 90F4h` (B8 F4 90) at 3..6.
+    // Offset 4 holds F4h (HLT) inside the MOV immediate operand.
+    let mut session = start("JMP 4\nMOV AX, 90F4h");
+    let jmp = session.step().unwrap();
+    assert_eq!(jmp.ip_after, 4);
+    let hlt = session.step().unwrap();
+    assert_eq!(hlt.instruction.mnemonic, Mnemonic::Hlt);
+    assert_eq!(hlt.instruction.span.line, 0);
+    assert_eq!(hlt.instruction.text, "HLT");
+    assert_eq!(hlt.bytes, vec![0xF4]);
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+    assert_eq!(session.registers().ax, 0);
+    assert_eq!(session.cpu().pipeline.queue.empty_wait_count, 0);
+
+    assert!(session.step_back());
+    assert_eq!(session.ip(), 4);
+    assert!(session.step_back());
+    assert_eq!(session.ip(), 0);
+    assert_eq!(session.cpu().pipeline.stage, "ready");
+}
+
+#[test]
+fn step_back_restores_exact_pipeline_state() {
+    let mut session = start("CMP AX, 0\nJE target\nNOP\ntarget: MOV BX, 7\nHLT");
+    let mut snapshots = Vec::new();
+    while session.status() != ExecutionStatus::Halted {
+        snapshots.push(session.cpu().pipeline.clone());
+        session.step().unwrap();
+    }
+    for expected in snapshots.into_iter().rev() {
+        assert!(session.step_back());
+        assert_eq!(session.cpu().pipeline, expected);
+    }
+    assert!(!session.step_back());
+}
+
+#[test]
+fn dos_int21_char_input_with_and_without_echo() {
+    let mut session = start("MOV AH, 01h\nINT 21h\nMOV BL, AL\nMOV AH, 08h\nINT 21h\nHLT");
+    assert_eq!(session.run(10), ExecutionStatus::WaitingForInput);
+    assert_eq!(session.ip(), 2);
+    assert_eq!(session.step_count(), 1);
+    assert_eq!(session.history_len(), 1);
+    assert_eq!(session.cpu().pipeline.stage, "waiting-for-input");
+    assert_eq!(
+        session.pending_input().map(|request| request.kind),
+        Some(InputKind::CharWithEcho)
+    );
+    assert!(session.submit_input(b"").is_err());
+    assert_eq!(session.status(), ExecutionStatus::WaitingForInput);
+
+    let first_input = session.submit_input(b"A").unwrap();
+    assert_eq!(first_input.ip_before, 2);
+    assert_eq!(first_input.ip_after, 4);
+    assert_eq!(session.registers().read(Register::Al), u16::from(b'A'));
+    assert_eq!(session.cpu().output, "A");
+    assert_eq!(session.step_count(), 2);
+
+    assert_eq!(session.run(10), ExecutionStatus::WaitingForInput);
+    assert_eq!(
+        session.pending_input().map(|request| request.kind),
+        Some(InputKind::CharWithoutEcho)
+    );
+    session.submit_input(b"Z").unwrap();
+    assert_eq!(session.registers().read(Register::Al), u16::from(b'Z'));
+    assert_eq!(session.registers().read(Register::Bl), u16::from(b'A'));
+    assert_eq!(session.cpu().output, "A");
+    assert_eq!(session.run(10), ExecutionStatus::Halted);
+}
+
+#[test]
+fn dos_int21_buffered_input_and_step_back() {
+    let source = "buf: DB 4, 0, 0, 0, 0, 0\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT";
+    let mut session = start(source);
+    let before_wait = {
+        assert!(matches!(
+            session.step_outcome().unwrap(),
+            StepOutcome::Completed(_)
+        ));
+        assert!(matches!(
+            session.step_outcome().unwrap(),
+            StepOutcome::Completed(_)
+        ));
+        session.cpu().pipeline.clone()
+    };
+    match session.step_outcome().unwrap() {
+        StepOutcome::WaitingForInput(request) => {
+            assert_eq!(request.kind, InputKind::BufferedLine);
+            assert_eq!(request.max_length, 3);
+        }
+        other => panic!("expected WaitingForInput, got {other:?}"),
+    }
+    assert_eq!(session.status(), ExecutionStatus::WaitingForInput);
+    assert_eq!(session.step_count(), 2);
+
+    let record = session.submit_input(b"HELLO\r\n").unwrap();
+    assert_eq!(session.memory().read_byte(0, 0), 4);
+    assert_eq!(session.memory().read_byte(0, 1), 3);
+    assert_eq!(session.memory().read_byte(0, 2), b'H');
+    assert_eq!(session.memory().read_byte(0, 3), b'E');
+    assert_eq!(session.memory().read_byte(0, 4), b'L');
+    assert_eq!(session.memory().read_byte(0, 5), 0x0D);
+    assert_eq!(session.cpu().output, "HEL\r");
+    assert!(!record.memory_changes.is_empty());
+
+    assert!(session.step_back());
+    assert_eq!(session.memory().read_byte(0, 1), 0);
+    assert_eq!(session.memory().read_byte(0, 2), 0);
+    assert_eq!(session.memory().read_byte(0, 5), 0);
+    assert_eq!(session.cpu().output, "");
+    assert_eq!(session.cpu().pipeline, before_wait);
+    assert_eq!(session.status(), ExecutionStatus::Paused);
+}
+
+#[test]
+fn dos_int21_buffered_input_zero_max_len_completes_immediately() {
+    let mut session = start("buf: DB 0, 9\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT");
+    assert_eq!(session.run(10), ExecutionStatus::Halted);
+    assert_eq!(session.memory().read_byte(0, 1), 9);
+}
+
+#[test]
+fn step_back_cancels_pending_input_without_popping_prior_step() {
+    let mut session = start("MOV AH, 01h\nINT 21h\nHLT");
+    session.step().unwrap();
+    let pipeline_before = session.cpu().pipeline.clone();
+    assert!(matches!(
+        session.step_outcome().unwrap(),
+        StepOutcome::WaitingForInput(_)
+    ));
+    assert!(session.step_back());
+    assert_eq!(session.status(), ExecutionStatus::Paused);
+    assert!(session.pending_input().is_none());
+    assert_eq!(session.history_len(), 1);
+    assert_eq!(session.step_count(), 1);
+    assert_eq!(session.ip(), 2);
+    assert_eq!(session.cpu().pipeline, pipeline_before);
 }
 
 #[test]
