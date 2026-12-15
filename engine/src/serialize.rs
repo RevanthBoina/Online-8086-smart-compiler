@@ -460,7 +460,10 @@ pub fn pending_input_json(input: &PendingInput) -> String {
     }
     json.raw(",");
     json.key("instructionAddress")
-        .number(input.instruction_address);
+        .number(input.instruction_address)
+        .raw(",");
+    json.key("initialBytes");
+    write_byte_array(&mut json, &input.initial_bytes);
     json.raw("}");
     json.finish()
 }

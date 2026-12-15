@@ -52,6 +52,7 @@ pub struct PendingInput {
     pub buffer_segment: Option<u16>,
     pub buffer_offset: Option<u16>,
     pub instruction_address: u16,
+    pub initial_bytes: Vec<u8>,
 }
 
 /// Result of attempting to advance the CPU by one instruction.
@@ -403,14 +404,20 @@ impl Cpu {
         let mut output = self.output.clone();
         match pending.request.kind {
             InputKind::CharWithEcho | InputKind::CharWithoutEcho => {
-                let Some(&ch) = bytes.first() else {
+                if bytes.len() != 1 {
+                    let code = if bytes.is_empty() {
+                        "empty-input"
+                    } else {
+                        "invalid-input-length"
+                    };
                     self.pending_step = Some(pending);
                     return Err(RuntimeFault::execution_error(
                         self.ip,
-                        "empty-input",
-                        "Expected a character input byte",
+                        code,
+                        "Expected exactly one character input byte",
                     ));
-                };
+                }
+                let ch = bytes[0];
                 self.memory.clear_changes();
                 self.registers.write(Register::Al, u16::from(ch));
                 if pending.request.echo {

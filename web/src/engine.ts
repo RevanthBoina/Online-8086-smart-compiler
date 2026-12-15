@@ -76,6 +76,7 @@ export type PendingInput = {
   bufferSegment: number | null;
   bufferOffset: number | null;
   instructionAddress: number;
+  initialBytes: number[];
 };
 
 export type Registers = {
@@ -392,17 +393,38 @@ function parsePipeline(value: unknown): PipelineState | null {
   };
 }
 
+function isByte(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 255;
+}
+
+function encodeDosInput(input: string): Uint8Array {
+  const bytes = new Uint8Array(input.length);
+  for (let index = 0; index < input.length; index += 1) {
+    const code = input.charCodeAt(index);
+    if (code > 0xff) {
+      throw new EngineError(
+        'runtime',
+        `Unsupported DOS character U+${code.toString(16).toUpperCase().padStart(4, '0')}: expected a single-byte value (0x00–0xFF).`,
+      );
+    }
+    bytes[index] = code;
+  }
+  return bytes;
+}
+
 function parsePendingInput(value: unknown): PendingInput | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object') throw new EngineError('corrupt', 'Invalid pending input state.');
   const input = value as Record<string, unknown>;
+  const hasInitialBytes = input.initialBytes !== undefined;
   if (
     (input.kind !== 'char-echo' && input.kind !== 'char-no-echo' && input.kind !== 'buffered-line') ||
     typeof input.echo !== 'boolean' ||
     !isFiniteNonNegative(input.maxLength) ||
     !(input.bufferSegment === null || isFiniteNonNegative(input.bufferSegment)) ||
     !(input.bufferOffset === null || isFiniteNonNegative(input.bufferOffset)) ||
-    !isFiniteNonNegative(input.instructionAddress)
+    !isFiniteNonNegative(input.instructionAddress) ||
+    (hasInitialBytes && (!Array.isArray(input.initialBytes) || !input.initialBytes.every(isByte)))
   ) {
     throw new EngineError('corrupt', 'Invalid pending input fields.');
   }
@@ -413,6 +435,7 @@ function parsePendingInput(value: unknown): PendingInput | null {
     bufferSegment: input.bufferSegment as number | null,
     bufferOffset: input.bufferOffset as number | null,
     instructionAddress: input.instructionAddress,
+    initialBytes: hasInitialBytes ? (input.initialBytes as number[]) : [],
   };
 }
 
@@ -593,7 +616,7 @@ export class Engine {
   }
 
   submitInput(input: string | Uint8Array): SessionState {
-    const bytes = typeof input === 'string' ? encoder.encode(input) : input;
+    const bytes = typeof input === 'string' ? encodeDosInput(input) : input;
     const decode = (pointer: number): SessionState => {
       const payload = this.take(this.exports.engine_submit_input(pointer, bytes.length)) as Record<string, unknown>;
       if (payload && typeof payload.kind === 'string' && payload.kind !== 'no-session') {

@@ -327,6 +327,7 @@ impl Cpu {
                     buffer_segment: None,
                     buffer_offset: None,
                     instruction_address: ins.address,
+                    initial_bytes: Vec::new(),
                 });
                 return Ok(());
             }
@@ -361,13 +362,24 @@ impl Cpu {
                     self.advance(ins.size);
                     return Ok(());
                 }
+                let ds = self.registers.ds;
+                let dx = self.registers.dx;
+                let capacity = usize::from(max_len - 1);
+                let existing_len =
+                    usize::from(self.memory.read_byte(ds, dx.wrapping_add(1))).min(capacity);
+                let mut initial_bytes = Vec::with_capacity(existing_len);
+                for index in 0..existing_len {
+                    let offset = dx.wrapping_add(2).wrapping_add(index as u16);
+                    initial_bytes.push(self.memory.read_byte(ds, offset));
+                }
                 self.pending_request = Some(PendingInput {
                     kind: InputKind::BufferedLine,
                     echo: true,
-                    max_length: usize::from(max_len - 1),
+                    max_length: capacity,
                     buffer_segment: Some(self.registers.ds),
                     buffer_offset: Some(self.registers.dx),
                     instruction_address: ins.address,
+                    initial_bytes,
                 });
                 return Ok(());
             }

@@ -356,4 +356,25 @@ describe('8086 Smart Compiler workspace', () => {
     openPanel('CPU');
     expect(register('AL')).toBe('5A');
   });
+
+  it('prefills AH=0Ah buffered input from memory and accepts edited text', async () => {
+    await renderCompiler();
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: "buf: DB 4, 2, 'H', 'I', 0, 0\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT" },
+    });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getByText(/Input required · Open output/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Input required · Open output/ }));
+    await waitFor(() => expect(screen.getByTestId('console-input-prompt')).toHaveTextContent('AH=0Ah'));
+    const input = screen.getByTestId('console-input') as HTMLInputElement;
+    expect(input).toHaveValue('HI');
+
+    fireEvent.change(input, { target: { value: 'OK!' } });
+    fireEvent.click(screen.getByTestId('console-submit'));
+    await waitFor(() => expect(screen.getByTestId('session-state')).toHaveTextContent('HALTED'));
+    expect(screen.getByTestId('console-output')).toHaveTextContent('OK!');
+  });
 });

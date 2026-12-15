@@ -254,10 +254,13 @@ describe('engine ABI v4', () => {
 
   it('handles interactive DOS keyboard input across the WASM boundary', async () => {
     const engine = await realEngine();
-    engine.assemble('buf: DB 4, 0, 0, 0, 0, 0\nMOV AH, 01h\nINT 21h\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT');
+    engine.assemble("buf: DB 4, 2, 'H', 'I', 0, 0\nMOV AH, 01h\nINT 21h\nMOV DX, OFFSET buf\nMOV AH, 0Ah\nINT 21h\nHLT");
     const waitChar = engine.run(10);
     expect(waitChar.status).toBe('waiting-for-input');
     expect(waitChar.pendingInput?.kind).toBe('char-echo');
+    expect(waitChar.pendingInput?.initialBytes).toEqual([]);
+    expect(() => engine.submitInput('€')).toThrow(EngineError);
+    expect(engine.sessionState().pendingInput?.kind).toBe('char-echo');
     const afterChar = engine.submitInput('Q');
     expect(afterChar.registers.al).toBe(0x51);
     expect(afterChar.output).toBe('Q');
@@ -267,9 +270,12 @@ describe('engine ABI v4', () => {
     expect(waitLine.status).toBe('waiting-for-input');
     expect(waitLine.pendingInput?.kind).toBe('buffered-line');
     expect(waitLine.pendingInput?.maxLength).toBe(3);
-    const afterLine = engine.submitInput('');
+    expect(waitLine.pendingInput?.initialBytes).toEqual([0x48, 0x49]);
+    expect(() => engine.submitInput('A€')).toThrow(EngineError);
+    expect(engine.sessionState().pendingInput?.initialBytes).toEqual([0x48, 0x49]);
+    const afterLine = engine.submitInput('AéZ');
     expect(afterLine.lastStep?.memoryChanges.length).toBeGreaterThan(0);
-    expect(engine.readMemory(0, 6).bytes.slice(0, 3)).toEqual([4, 0, 0x0d]);
+    expect(engine.readMemory(0, 6).bytes).toEqual([4, 3, 0x41, 0xe9, 0x5a, 0x0d]);
     expect(engine.run(10).status).toBe('halted');
     engine.dispose();
   });
