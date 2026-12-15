@@ -25,22 +25,70 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install frontend dependencies
+        id: deps
         run: npm ci
       - name: Formatting
-        run: cargo fmt --all -- --check
+        run: |
+          set -o pipefail
+          if ! out=$(cargo fmt --all -- --check 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | head -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=rustfmt::$msg"
+            exit 1
+          fi
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        if: always() && steps.deps.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! out=$(cargo clippy --workspace --all-targets -- -D warnings 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=clippy::$msg"
+            exit 1
+          fi
       - name: Rust tests
-        run: cargo test --workspace
+        if: always() && steps.deps.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! out=$(cargo test --workspace 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=cargo-test::$msg"
+            exit 1
+          fi
       - name: Build engine WASM
-        run: npm run build:wasm
+        if: always() && steps.deps.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! out=$(npm run build:wasm 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=build-wasm::$msg"
+            exit 1
+          fi
       - name: Frontend tests
-        run: npm test
+        if: always() && steps.deps.outcome == 'success'
+        run: |
+          set -o pipefail
+          if ! out=$(npm test 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=vitest::$msg"
+            exit 1
+          fi
       - name: Production build
-        run: npm run build
+        if: always() && steps.deps.outcome == 'success'
         env:
           # The repository's real Pages project path. Do not rename.
           VITE_BASE: /Online-8086-smart-compiler/
+        run: |
+          set -o pipefail
+          if ! out=$(npm run build 2>&1); then
+            echo "$out"
+            msg=$(printf '%s' "$out" | tail -c 3500 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error title=vite-build::$msg"
+            exit 1
+          fi
       - name: Check the deployable output
         run: |
           set -euo pipefail
