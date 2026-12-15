@@ -366,6 +366,8 @@ describe('8086 Smart Compiler workspace', () => {
     await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
 
     fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getByText(/Input required · Open output/)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Input required · Open output/ }));
     await waitFor(() => expect(screen.getByTestId('console-input-prompt')).toHaveTextContent('AH=0Ah'));
     const input = screen.getByTestId('console-input') as HTMLInputElement;
     expect(input).toHaveValue('HI');
