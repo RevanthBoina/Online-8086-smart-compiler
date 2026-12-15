@@ -55,7 +55,7 @@ pub struct PendingInput {
 /// Result of attempting to advance the CPU by one instruction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepOutcome {
-    Completed(StepRecord),
+    Completed(Box<StepRecord>),
     WaitingForInput(PendingInput),
 }
 
@@ -342,7 +342,7 @@ impl Cpu {
                 self.pipeline.stage = "executed";
             }
         }
-        Ok(StepOutcome::Completed(StepRecord {
+        Ok(StepOutcome::Completed(Box::new(StepRecord {
             instruction,
             address: ip_before,
             ip_before,
@@ -357,12 +357,12 @@ impl Cpu {
             source_revision: 0,
             bytes,
             pipeline_before,
-        }))
+        })))
     }
 
     pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
         match self.step_outcome()? {
-            StepOutcome::Completed(record) => Ok(record),
+            StepOutcome::Completed(record) => Ok(*record),
             StepOutcome::WaitingForInput(_) => Err(RuntimeFault::execution_error(
                 self.ip,
                 "waiting-for-input",
@@ -408,7 +408,8 @@ impl Cpu {
                     line.push(b);
                 }
                 self.memory.clear_changes();
-                self.memory.write_byte(segment, offset.wrapping_add(1), line.len() as u8);
+                self.memory
+                    .write_byte(segment, offset.wrapping_add(1), line.len() as u8);
                 for (index, &b) in line.iter().enumerate() {
                     self.memory.write_byte(
                         segment,

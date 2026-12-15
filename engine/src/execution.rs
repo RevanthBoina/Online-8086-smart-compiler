@@ -410,7 +410,7 @@ impl ExecutionSession {
                     CpuStatus::WaitingForInput => ExecutionStatus::WaitingForInput,
                     CpuStatus::Ready | CpuStatus::Running => ExecutionStatus::Running,
                 };
-                self.push_history(record.clone());
+                self.push_history((*record).clone());
                 Ok(StepOutcome::Completed(record))
             }
             Ok(StepOutcome::WaitingForInput(request)) => {
@@ -430,7 +430,7 @@ impl ExecutionSession {
     /// Execute exactly one instruction.
     pub fn step(&mut self) -> Result<StepRecord, RuntimeFault> {
         match self.step_outcome()? {
-            StepOutcome::Completed(record) => Ok(record),
+            StepOutcome::Completed(record) => Ok(*record),
             StepOutcome::WaitingForInput(_) => Err(RuntimeFault::execution_error(
                 self.cpu.ip,
                 "waiting-for-input",
