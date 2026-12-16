@@ -324,6 +324,20 @@ describe('8086 Smart Compiler workspace', () => {
 
     expect(screen.getByTestId('pipeline-stage')).toHaveTextContent('ready');
     expect(screen.getByTestId('pipeline-occupancy')).toHaveTextContent('0/6 B');
+    expect(screen.getByText('Execution Unit (EU) State')).toBeInTheDocument();
+    expect(screen.getByText('Instruction Information')).toBeInTheDocument();
+    expect(screen.getByText('Six-Byte Prefetch Queue')).toBeInTheDocument();
+    expect(screen.getByText('Bus Interface Unit (BIU) State')).toBeInTheDocument();
+    expect(screen.getByText('Recent Pipeline Activity')).toBeInTheDocument();
+    expect(screen.getByText('Current Position (CS:IP)')).toBeInTheDocument();
+    expect(screen.getByText('Last Instruction Address')).toBeInTheDocument();
+    expect(screen.getByText('Instruction Bytes')).toBeInTheDocument();
+    expect(screen.getByText('Next Prefetch Address')).toBeInTheDocument();
+    expect(screen.getByText('Fetch Operations')).toBeInTheDocument();
+    expect(screen.getByText('Bytes Fetched')).toBeInTheDocument();
+    expect(screen.getByText('Bytes Consumed')).toBeInTheDocument();
+    expect(screen.getByText('Queue Flushes')).toBeInTheDocument();
+    expect(screen.getByText('Empty-Queue Waits')).toBeInTheDocument();
     expect(screen.getByTestId('pipeline-events-empty')).toHaveTextContent('No pipeline events yet.');
 
     fireEvent.click(screen.getByTestId('control-step'));

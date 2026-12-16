@@ -27,7 +27,7 @@ type Props = {
   status: string;
 };
 
-/** Live view of the BIU/EU pipeline and six-byte 8086 prefetch FIFO. */
+/** Live view of the Bus Interface Unit (BIU), Execution Unit (EU), and six-byte 8086 prefetch queue. */
 export function PipelinePanel({ pipeline, cs, ip, status }: Props) {
   if (!pipeline) {
     return (
@@ -38,7 +38,9 @@ export function PipelinePanel({ pipeline, cs, ip, status }: Props) {
             <span className="tag">{status}</span>
           </div>
         </div>
-        <p className="panel-body muted small">Assemble a program to inspect the BIU/EU pipeline and prefetch queue.</p>
+        <p className="panel-body muted small">
+          Assemble a program to inspect the Bus Interface Unit (BIU), Execution Unit (EU), and six-byte prefetch queue.
+        </p>
       </section>
     );
   }
@@ -59,31 +61,39 @@ export function PipelinePanel({ pipeline, cs, ip, status }: Props) {
       </div>
 
       <div className="panel-body pipeline-body">
-        <p className="group-label">Execution Unit (EU)</p>
+        <p className="group-label">Execution Unit (EU) State</p>
         <dl className="pipeline-metrics">
           <div className="pipeline-fact">
-            <dt>CS:IP</dt>
+            <dt title="Current execution position using Code Segment (CS) and Instruction Pointer (IP)">
+              Current Position (CS:IP)
+            </dt>
             <dd className="mono">{hex(cs)}:{hex(ip)}</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Instr Addr</dt>
+            <dt title="Offset of the most recently executed instruction">
+              Last Instruction Address
+            </dt>
             <dd className="mono">
               {pipeline.instructionAddress !== null ? `${hex(pipeline.instructionAddress)}h` : '—'}
             </dd>
           </div>
+        </dl>
+
+        <p className="group-label">Instruction Information</p>
+        <dl className="pipeline-metrics">
           <div className="pipeline-fact">
             <dt>Instruction</dt>
             <dd className="mono" data-testid="pipeline-instruction">{pipeline.instruction ?? '—'}</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Bytes</dt>
+            <dt>Instruction Bytes</dt>
             <dd className="mono" data-testid="pipeline-bytes">
               {pipeline.bytes.length ? pipeline.bytes.map(hexByte).join(' ') : '—'}
             </dd>
           </div>
         </dl>
 
-        <p className="group-label">Six-byte prefetch queue</p>
+        <p className="group-label">Six-Byte Prefetch Queue</p>
         <div className="queue-grid" role="list" aria-label="Prefetch queue slots" data-testid="prefetch-queue">
           {slots.map((entry, index) => (
             <div
@@ -106,30 +116,32 @@ export function PipelinePanel({ pipeline, cs, ip, status }: Props) {
           ))}
         </div>
 
-        <p className="group-label">Bus Interface Unit (BIU)</p>
+        <p className="group-label">Bus Interface Unit (BIU) State</p>
         <dl className="pipeline-metrics">
           <div className="pipeline-fact">
-            <dt>Next Fetch</dt>
+            <dt title="Address of the next BIU prefetch read">
+              Next Prefetch Address
+            </dt>
             <dd className="mono">{hex(queue.fetchSegment)}:{hex(queue.nextFetchOffset)}</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Fetches</dt>
+            <dt>Fetch Operations</dt>
             <dd className="mono" data-testid="pipeline-fetch-count">{queue.fetchCount}</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Fetched</dt>
+            <dt>Bytes Fetched</dt>
             <dd className="mono" data-testid="pipeline-fetched-bytes">{queue.fetchedBytes} B</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Consumed</dt>
+            <dt>Bytes Consumed</dt>
             <dd className="mono" data-testid="pipeline-consumed-bytes">{queue.consumedBytes} B</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Flushes</dt>
+            <dt>Queue Flushes</dt>
             <dd className="mono" data-testid="pipeline-flush-count">{queue.flushCount}</dd>
           </div>
           <div className="pipeline-fact">
-            <dt>Empty Waits</dt>
+            <dt>Empty-Queue Waits</dt>
             <dd className="mono" data-testid="pipeline-empty-waits">{queue.emptyWaitCount}</dd>
           </div>
         </dl>

@@ -9,17 +9,44 @@ type Props = {
   changed: number[];
   onNavigate: (address: number) => void;
   onPage: (direction: 1 | -1) => void;
+  readByte?: (address: number) => number | null;
   hasSession: boolean;
 };
 
 const ROW_BYTES = 16;
+const MAX_PHYSICAL_ADDRESS = 0x0f_ffff;
+const HEX_ADDRESS_RE = /^(?:0x)?([0-9a-fA-F]+)$/;
+
+/** Parse a complete physical hexadecimal address without partial parseInt acceptance. */
+function parsePhysicalAddress(raw: string): { address: number } | { error: string } {
+  const trimmed = raw.trim();
+  const match = HEX_ADDRESS_RE.exec(trimmed);
+  if (!match) {
+    return { error: 'Enter a valid hexadecimal address (00000–FFFFF).' };
+  }
+  const value = Number.parseInt(match[1], 16);
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_PHYSICAL_ADDRESS) {
+    return { error: 'Address out of range. Valid 8086 physical range is 00000–FFFFF.' };
+  }
+  return { address: value };
+}
 
 /** A bounded window of physical memory, rendered like a hex dump. */
-export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage, hasSession }: Props) {
+export function MemoryPanel({
+  memory,
+  memoryAddress,
+  changed,
+  onNavigate,
+  onPage,
+  readByte,
+  hasSession,
+}: Props) {
   const [input, setInput] = useState(hexAddress(memoryAddress));
+  const [inputError, setInputError] = useState<string | null>(null);
 
   useEffect(() => {
     setInput(hexAddress(memoryAddress));
+    setInputError(null);
   }, [memoryAddress]);
 
   const changedSet = new Set(changed);
@@ -30,9 +57,17 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const parsed = Number.parseInt(input.trim().replace(/^0x/i, ''), 16);
-    if (Number.isFinite(parsed)) onNavigate(Math.max(0, Math.min(parsed, 0x0f_ffff)));
+    const result = parsePhysicalAddress(input);
+    if ('error' in result) {
+      setInputError(result.error);
+      return;
+    }
+    setInputError(null);
+    onNavigate(result.address);
   };
+
+  const memorySize = memory.memorySize;
+  const windowEnd = memory.address + memory.bytes.length;
 
   return (
     <section className="panel memory-panel" aria-label="Memory inspector">
@@ -44,14 +79,19 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
         <span className="panel-meta">16 B / row</span>
       </div>
       <div className="memory-toolbar">
-        <form onSubmit={submit} className="memory-nav">
+        <form onSubmit={submit} className="memory-nav" noValidate>
           <label htmlFor="memory-address">Address</label>
           <input
             id="memory-address"
             value={input}
-            onChange={event => setInput(event.target.value)}
+            onChange={event => {
+              setInput(event.target.value);
+              if (inputError) setInputError(null);
+            }}
             spellCheck={false}
             aria-label="Memory address in hexadecimal"
+            aria-invalid={Boolean(inputError)}
+            aria-describedby={inputError ? 'memory-address-error' : undefined}
           />
           <button type="submit" className="btn tiny">Go</button>
         </form>
@@ -62,11 +102,16 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
           <span className="mono muted">
             {hexAddress(memory.address)}–{hexAddress(memory.address + Math.max(0, memory.length - 1))}
           </span>
-          <button type="button" className="btn tiny" onClick={() => onPage(1)} disabled={memory.address + memory.length >= memory.memorySize}>
+          <button type="button" className="btn tiny" onClick={() => onPage(1)} disabled={memory.address + memory.length >= memorySize}>
             Next →
           </button>
         </div>
       </div>
+      {inputError && (
+        <p id="memory-address-error" className="memory-error" role="alert" data-testid="memory-address-error">
+          {inputError}
+        </p>
+      )}
 
       <div className="memory-dump" role="table" aria-label="Memory bytes">
         <div className="memory-row head" role="row">
@@ -88,6 +133,22 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
             <span className="mem-bytes">
               {row.bytes.map((byte, index) => {
                 const address = row.address + index;
+                const nextAddress = (address + 1) % memorySize;
+                const wraps = nextAddress < address;
+                const nextInWindow = nextAddress >= memory.address && nextAddress < windowEnd;
+                const wordValue = nextInWindow
+                  ? byte + memory.bytes[nextAddress - memory.address] * 256
+                  : undefined;
+                const resolveWordValue = !nextInWindow && readByte
+                  ? () => {
+                    const high = readByte(nextAddress);
+                    return high === null ? undefined : byte + high * 256;
+                  }
+                  : undefined;
+                const wordNote = wraps
+                  ? `High byte wraps to physical address ${hexAddress(nextAddress)} (20-bit 8086 addressing).`
+                  : undefined;
+
                 return (
                   <span
                     key={address}
@@ -99,7 +160,9 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
                       label={`Memory ${hexAddress(address)}`}
                       value={byte}
                       width={8}
-                      wordValue={address + 1 < memory.address + memory.bytes.length ? byte + memory.bytes[address + 1 - memory.address] * 256 : undefined}
+                      wordValue={wordValue}
+                      resolveWordValue={resolveWordValue}
+                      wordNote={wordNote}
                     >
                       {hexByte(byte)}
                     </ValueInspector>
@@ -113,7 +176,7 @@ export function MemoryPanel({ memory, memoryAddress, changed, onNavigate, onPage
       </div>
       <p className="memory-foot">
         {hasSession
-          ? `${memory.length} of ${memory.memorySize.toLocaleString()} bytes · highlighted bytes changed in the last step`
+          ? `${memory.length} of ${memorySize.toLocaleString()} bytes · 20-bit physical range 00000–FFFFF · highlighted bytes changed in the last step`
           : 'Assemble a program to inspect memory.'}
       </p>
     </section>
