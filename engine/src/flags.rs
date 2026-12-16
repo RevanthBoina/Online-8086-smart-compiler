@@ -1,13 +1,12 @@
-//! 8086 status flags and the flag-update rules used by the interpreter.
+//! 8086 status and control flags and the flag-update rules used by the interpreter.
 //!
-//! The six arithmetic status flags are stored as booleans. Updates are
-//! width-aware, so byte operations inspect bit 7 and word operations bit 15.
-//! Only the flags listed here exist; the interpreter does not model the
-//! control flags (IF, DF, TF) because no supported instruction changes them.
+//! The six arithmetic status flags and three real-mode control flags (TF, IF,
+//! DF) are stored as booleans. Status updates are width-aware, so byte
+//! operations inspect bit 7 and word operations bit 15.
 
 use crate::instruction::Size;
 
-/// One-bit 8086 status flags.
+/// One-bit 8086 status and control flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Flags {
     pub carry: bool,
@@ -16,9 +15,58 @@ pub struct Flags {
     pub zero: bool,
     pub sign: bool,
     pub overflow: bool,
+    pub trap: bool,
+    pub interrupt: bool,
+    pub direction: bool,
 }
 
 impl Flags {
+    pub const fn to_word(self) -> u16 {
+        let mut word = 0x0002u16;
+        if self.carry {
+            word |= 0x0001;
+        }
+        if self.parity {
+            word |= 0x0004;
+        }
+        if self.auxiliary {
+            word |= 0x0010;
+        }
+        if self.zero {
+            word |= 0x0040;
+        }
+        if self.sign {
+            word |= 0x0080;
+        }
+        if self.trap {
+            word |= 0x0100;
+        }
+        if self.interrupt {
+            word |= 0x0200;
+        }
+        if self.direction {
+            word |= 0x0400;
+        }
+        if self.overflow {
+            word |= 0x0800;
+        }
+        word
+    }
+
+    pub const fn from_word(word: u16) -> Self {
+        Self {
+            carry: word & 0x0001 != 0,
+            parity: word & 0x0004 != 0,
+            auxiliary: word & 0x0010 != 0,
+            zero: word & 0x0040 != 0,
+            sign: word & 0x0080 != 0,
+            trap: word & 0x0100 != 0,
+            interrupt: word & 0x0200 != 0,
+            direction: word & 0x0400 != 0,
+            overflow: word & 0x0800 != 0,
+        }
+    }
+
     pub const fn width_mask(width: Size) -> u32 {
         match width {
             Size::Byte => 0x00FF,
@@ -179,5 +227,25 @@ mod tests {
         flags.set_decrement(0x8000, Size::Word);
         assert!(flags.carry);
         assert!(flags.overflow);
+    }
+
+    #[test]
+    fn converts_flags_to_and_from_16_bit_word() {
+        assert_eq!(Flags::default().to_word(), 0x0002);
+        let flags = Flags {
+            carry: true,
+            parity: true,
+            auxiliary: true,
+            zero: true,
+            sign: true,
+            overflow: true,
+            trap: true,
+            interrupt: true,
+            direction: true,
+        };
+        assert_eq!(flags.to_word(), 0x0FD7);
+        assert_eq!(Flags::from_word(0xFFFF), flags);
+        assert_eq!(Flags::from_word(0xF028), Flags::default());
+        assert_eq!(Flags::from_word(0x0000).to_word(), 0x0002);
     }
 }

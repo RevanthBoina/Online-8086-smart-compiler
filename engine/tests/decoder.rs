@@ -109,6 +109,13 @@ fn decoded_families_match_encoded_mnemonics_and_lengths() {
             "PUSH [BX]\n",
             "POP [BX]\n",
             "INT 21h\n",
+            "IRET\n",
+            "PUSHF\n",
+            "POPF\n",
+            "CLI\n",
+            "STI\n",
+            "CLD\n",
+            "STD\n",
             "NOP\n",
             "HLT",
         ),
@@ -305,5 +312,24 @@ fn handles_signed_displacement_relative_targets_and_errors() {
             matches!(decode(invalid, 0), Err(DecodeError::InvalidEncoding { .. })),
             "expected InvalidEncoding for {invalid:02X?}"
         );
+    }
+}
+
+#[test]
+fn decodes_interrupt_and_flag_control_opcodes() {
+    let expected = [
+        (0xcfu8, Mnemonic::Iret),
+        (0x9c, Mnemonic::Pushf),
+        (0x9d, Mnemonic::Popf),
+        (0xfa, Mnemonic::Cli),
+        (0xfb, Mnemonic::Sti),
+        (0xfc, Mnemonic::Cld),
+        (0xfd, Mnemonic::Std),
+    ];
+    for (opcode, mnemonic) in expected {
+        let decoded = decode(&[opcode], 0).unwrap();
+        assert_eq!(decoded.mnemonic, mnemonic);
+        assert_eq!(decoded.length, 1);
+        assert!(decoded.operands.is_empty());
     }
 }

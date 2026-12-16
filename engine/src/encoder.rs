@@ -171,6 +171,13 @@ fn encode_instruction(i: &AssembledInstruction) -> Result<EncodedInstruction, St
     let b = match i.mnemonic {
         M::Nop => Builder::new(0x90),
         M::Hlt => Builder::new(0xf4),
+        M::Iret => Builder::new(0xcf),
+        M::Pushf => Builder::new(0x9c),
+        M::Popf => Builder::new(0x9d),
+        M::Cli => Builder::new(0xfa),
+        M::Sti => Builder::new(0xfb),
+        M::Cld => Builder::new(0xfc),
+        M::Std => Builder::new(0xfd),
         M::Ret => {
             let mut b = Builder::new(if ops.is_empty() { 0xc3 } else { 0xc2 });
             if let Some(op) = ops.first() {

@@ -118,6 +118,21 @@ describe('8086 Smart Compiler workspace', () => {
     expect(flag('PF')).toBe('1');
     expect(flag('CF')).toBe('0');
     expect(flag('ZF')).toBe('0');
+    expect(flag('IF')).toBe('0');
+    expect(flag('DF')).toBe('0');
+    expect(flag('TF')).toBe('0');
+
+    // Control flags IF, DF, and TF update after execution.
+    fireEvent.change(screen.getByLabelText('assembly source'), {
+      target: { value: 'MOV AX, 0700h\nPUSH AX\nPOPF\nHLT' },
+    });
+    fireEvent.click(screen.getByTestId('control-assemble'));
+    await waitFor(() => expect(screen.getByTestId('control-step')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('control-run'));
+    await waitFor(() => expect(screen.getAllByText(/halted/).length).toBeGreaterThan(0));
+    expect(flag('IF')).toBe('1');
+    expect(flag('DF')).toBe('1');
+    expect(flag('TF')).toBe('1');
 
     // HLT is terminal: Step and Run are disabled, Reset is not.
     expect(screen.getByTestId('control-step')).toBeDisabled();

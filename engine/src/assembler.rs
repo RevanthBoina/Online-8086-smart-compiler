@@ -294,7 +294,15 @@ fn validate_instruction(instruction: &Instruction) -> Check {
     let mnemonic = instruction.mnemonic;
 
     match mnemonic {
-        Mnemonic::Nop | Mnemonic::Hlt => {
+        Mnemonic::Nop
+        | Mnemonic::Hlt
+        | Mnemonic::Iret
+        | Mnemonic::Pushf
+        | Mnemonic::Popf
+        | Mnemonic::Cli
+        | Mnemonic::Sti
+        | Mnemonic::Cld
+        | Mnemonic::Std => {
             expect_count(instruction, 0)?;
             Ok(ValidatedForm {
                 widths: vec![],
@@ -872,7 +880,15 @@ fn instruction_size(instruction: &Instruction, widths: &[Size]) -> u32 {
         .unwrap_or(0);
 
     match mnemonic {
-        Mnemonic::Nop | Mnemonic::Hlt => 1,
+        Mnemonic::Nop
+        | Mnemonic::Hlt
+        | Mnemonic::Iret
+        | Mnemonic::Pushf
+        | Mnemonic::Popf
+        | Mnemonic::Cli
+        | Mnemonic::Sti
+        | Mnemonic::Cld
+        | Mnemonic::Std => 1,
         Mnemonic::Ret => {
             if operands.is_empty() {
                 1
