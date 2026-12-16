@@ -31,7 +31,14 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Rust tests
-        run: cargo test --workspace
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee /tmp/test.log || {
+            grep -E "FAILED|panicked at|assertion|left:|right:|error\[|diagnostics" /tmp/test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=cargo-test::$line"
+            done
+            exit 101
+          }
       - name: Build engine WASM
         run: npm run build:wasm
       - name: Frontend tests
