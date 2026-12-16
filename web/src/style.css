@@ -383,12 +383,39 @@ input[type="range"] {
 /* Workspace grid ---------------------------------------------------------- */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(350px, 32vw, 520px);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 10px min(var(--inspector-width, clamp(350px, 32vw, 520px)), max(280px, calc(100% - 334px)));
+  gap: 2px;
   flex: 1;
   min-height: 0;
   padding: 12px 16px 14px;
 }
+.layout.no-inspector { grid-template-columns: minmax(0, 1fr); }
+.layout.is-resizing { user-select: none; cursor: col-resize; }
+.workspace-resizer {
+  position: relative;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: var(--r-sm);
+  outline: none;
+}
+.workspace-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+}
+.workspace-resizer:hover::before,
+.workspace-resizer:focus-visible::before,
+.layout.is-resizing .workspace-resizer::before {
+  width: 2px;
+  background: var(--accent);
+}
+.workspace-resizer:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .column { min-width: 0; min-height: 0; }
 .editor-column { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 
@@ -762,11 +789,18 @@ input[type="range"] {
 }
 .mem-byte .value-trigger { display: block; width: 100%; }
 .mem-byte.head-cell { color: var(--muted); }
-.mem-byte.zero { color: var(--muted); opacity: 0.55; }
+.mem-byte.zero { color: var(--muted); }
+.memory-error {
+  margin: 0;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: var(--fs-xs);
+}
 .mem-byte.changed {
   background: var(--accent-strong);
   color: #fff;
-  opacity: 1;
   font-weight: 600;
 }
 .mem-byte:nth-child(4n):not(:nth-child(16n)) { margin-right: 0.6ch; }
@@ -1055,18 +1089,22 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 15rem;
-  max-width: min(22rem, 70vw);
+  min-width: min(15rem, calc(100vw - 16px));
+  max-width: min(22rem, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   padding: 10px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
   background: var(--surface);
+  opacity: 1;
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
   color: var(--text);
   font-family: var(--font-ui);
   font-size: var(--fs-xs);
   text-align: left;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .value-popover > strong {
   padding-bottom: 6px;
@@ -1081,6 +1119,11 @@ input[type="range"] {
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
+}
+.value-popover > .value-note {
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  margin-top: 2px;
 }
 .value-popover > .btn {
   align-self: flex-start;
@@ -1194,7 +1237,7 @@ input[type="range"] {
 .pipeline-body { display: flex; flex-direction: column; gap: 10px; }
 .pipeline-metrics {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 6px;
 }
 .pipeline-fact {
@@ -1290,7 +1333,8 @@ input[type="range"] {
    Responsive
    -------------------------------------------------------------------------- */
 @media (max-width: 1180px) {
-  .layout { grid-template-columns: minmax(0, 1fr) clamp(320px, 36vw, 430px); }
+  .layout { grid-template-columns: minmax(0, 1fr) 10px min(var(--inspector-width, clamp(320px, 36vw, 430px)), max(280px, calc(100% - 314px))); }
+  .layout.no-inspector { grid-template-columns: minmax(0, 1fr); }
   .reg-grid, .flag-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -1305,6 +1349,7 @@ input[type="range"] {
     gap: 10px;
     padding: 10px 12px 14px;
   }
+  .workspace-resizer { display: none; }
   .editor-column { min-height: 0; }
   .editor-panel { min-height: 0; }
   /* Stacked pages are auto-height, so the editor frame needs a definite height
@@ -1324,7 +1369,7 @@ input[type="range"] {
   .manual { max-height: 92vh; }
   .manual-list { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .manual-list dd { margin-bottom: 8px; }
-  .value-popover { max-width: min(20rem, 86vw); }
+  .value-popover { max-width: min(20rem, calc(100vw - 16px)); }
   .engine-alert { margin: 8px 12px 0; }
 }
 

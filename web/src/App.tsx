@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
 import { Header } from './components/Header';
@@ -35,12 +43,42 @@ function toMarkers(diagnostics: Diagnostic[], monaco: typeof Monaco): Monaco.edi
   }));
 }
 
+const INSPECTOR_WIDTH_KEY = '8086-inspector-width';
+const MIN_EDITOR_WIDTH = 320;
+const MIN_INSPECTOR_WIDTH = 280;
+const MAX_INSPECTOR_WIDTH = 760;
+const KEYBOARD_RESIZE_STEP = 24;
+
+function clampInspectorWidth(width: number, containerWidth = 0): number {
+  const maxByContainer = containerWidth > 0
+    ? Math.max(MIN_INSPECTOR_WIDTH, containerWidth - MIN_EDITOR_WIDTH - 46)
+    : MAX_INSPECTOR_WIDTH;
+  const max = Math.min(MAX_INSPECTOR_WIDTH, maxByContainer);
+  return Math.round(Math.max(MIN_INSPECTOR_WIDTH, Math.min(width, max)));
+}
+
+function readSavedInspectorWidth(): number | null {
+  try {
+    const raw = localStorage.getItem(INSPECTOR_WIDTH_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? clampInspectorWidth(parsed) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const compiler = useCompiler();
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try { return localStorage.getItem('8086-theme') === 'light' ? 'light' : 'dark'; } catch { return 'dark'; }
   });
   const [panel, setPanel] = useState<string | null>('CPU');
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(readSavedInspectorWidth);
+  const [resizing, setResizing] = useState(false);
+  const layoutRef = useRef<HTMLElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const closeManual = useCallback(() => setManualOpen(false), []);
   const [machine, setMachine] = useState<{ source: string; image: MachineImage } | null>(null);
@@ -56,6 +94,68 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('8086-theme', theme); } catch { /* storage can be disabled */ }
   }, [theme]);
+  useEffect(() => {
+    try {
+      if (inspectorWidth === null) localStorage.removeItem(INSPECTOR_WIDTH_KEY);
+      else localStorage.setItem(INSPECTOR_WIDTH_KEY, String(inspectorWidth));
+    } catch { /* storage can be disabled */ }
+  }, [inspectorWidth]);
+  useEffect(() => {
+    if (!resizing) return;
+    const onMove = (event: PointerEvent) => {
+      const drag = dragState.current;
+      if (!drag) return;
+      const containerWidth = layoutRef.current?.getBoundingClientRect().width ?? 0;
+      setInspectorWidth(clampInspectorWidth(drag.startWidth + (drag.startX - event.clientX), containerWidth));
+    };
+    const onEnd = () => {
+      dragState.current = null;
+      setResizing(false);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+    };
+  }, [resizing]);
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startWidth = inspectorWidth
+      ?? inspectorRef.current?.getBoundingClientRect().width
+      ?? 420;
+    dragState.current = { startX: event.clientX, startWidth };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setResizing(true);
+  };
+  const onResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? KEYBOARD_RESIZE_STEP * 2 : KEYBOARD_RESIZE_STEP;
+    const containerWidth = layoutRef.current?.getBoundingClientRect().width ?? 0;
+    const current = inspectorWidth
+      ?? inspectorRef.current?.getBoundingClientRect().width
+      ?? 420;
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setInspectorWidth(clampInspectorWidth(current + step, containerWidth));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setInspectorWidth(clampInspectorWidth(current - step, containerWidth));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setInspectorWidth(null);
+    }
+  };
+  const resetInspectorWidth = () => setInspectorWidth(null);
+  const readMemoryByte = useCallback((address: number): number | null => {
+    if (!compiler.session || !compiler.engine) return null;
+    try {
+      return compiler.engine.readMemory(address & 0x0f_ffff, 1).bytes[0] ?? null;
+    } catch {
+      return null;
+    }
+  }, [compiler.session, compiler.engine]);
   useEffect(() => {
     if (compiler.engine) setExecutedMnemonics(compiler.engine.supportedMnemonics());
   }, [compiler.engine]);
@@ -262,7 +362,13 @@ export default function App() {
           {(errorCount > 0 || compiler.runtimeFault || compiler.error) && <button type="button" className="btn tiny error-indicator" onClick={() => setPanel('Diagnostics')}>Errors · View diagnostics</button>}
         </div>
       </div>
-      <main className="layout">
+      <main
+        ref={layoutRef}
+        className={`layout ${panel ? '' : 'no-inspector'} ${resizing ? 'is-resizing' : ''}`}
+        style={panel && inspectorWidth !== null
+          ? ({ '--inspector-width': `${inspectorWidth}px` } as CSSProperties)
+          : undefined}
+      >
         <section className="column editor-column">
           <div className="panel editor-panel">
             <div className="panel-heading editor-heading">
@@ -325,7 +431,24 @@ export default function App() {
           </details>
 
         </section>
-        {panel && <aside className="inspector" aria-label="Inspector">
+        {panel && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize editor and inspector"
+            aria-valuemin={MIN_INSPECTOR_WIDTH}
+            aria-valuemax={MAX_INSPECTOR_WIDTH}
+            aria-valuenow={inspectorWidth ?? undefined}
+            tabIndex={0}
+            title="Drag or use arrow keys to resize. Double-click or press Home to reset."
+            className="workspace-resizer"
+            data-testid="workspace-resizer"
+            onPointerDown={startResize}
+            onKeyDown={onResizeKeyDown}
+            onDoubleClick={resetInspectorWidth}
+          />
+        )}
+        {panel && <aside ref={inspectorRef} className="inspector" aria-label="Inspector">
           <div className="inspector-header">
             <div className="panel-title">
               <strong>Inspector</strong>
@@ -340,7 +463,7 @@ export default function App() {
             {panel === 'CPU' && <RegisterPanel registers={registers} changed={changedRegisters} ip={compiler.session?.ip ?? 0} ipChanged={ipChanged} />}
             {panel === 'Flags' && <FlagsPanel flags={compiler.session?.flags ?? null} changed={changedFlags} />}
             {panel === 'Pipeline' && <PipelinePanel pipeline={compiler.session?.pipeline ?? null} cs={registers?.cs ?? 0} ip={compiler.session?.ip ?? 0} status={compiler.session?.status ?? 'no program'} />}
-            {panel === 'Memory' && <MemoryPanel memory={compiler.memory} memoryAddress={compiler.memoryAddress} changed={compiler.changedAddresses} onNavigate={compiler.goToMemory} onPage={compiler.pageMemory} hasSession={Boolean(compiler.session)} />}
+            {panel === 'Memory' && <MemoryPanel memory={compiler.memory} memoryAddress={compiler.memoryAddress} changed={compiler.changedAddresses} onNavigate={compiler.goToMemory} onPage={compiler.pageMemory} readByte={compiler.session ? readMemoryByte : undefined} hasSession={Boolean(compiler.session)} />}
             {panel === 'History' && <HistoryPanel history={compiler.history} limit={compiler.historyLimit} dropped={compiler.session?.droppedHistory ?? 0} onLimit={compiler.setHistoryLimit} onSelect={jumpTo} status={compiler.session?.status ?? 'no program'} revision={compiler.session?.revision ?? 0} dirty={compiler.dirty} />}
             {panel === 'Machine' && <MachinePanel image={machine?.image ?? null} stale={Boolean(machine && machine.source !== compiler.source)} error={machineError} onRefresh={refreshMachine} onSelect={jumpTo} />}
             {panel === 'Output' && <ConsolePanel output={compiler.session?.output ?? ''} pendingInput={compiler.session?.pendingInput ?? null} waitingForInput={compiler.waitingForInput} canSubmit={compiler.canSubmitInput} onSubmitInput={compiler.submitInput} />}
