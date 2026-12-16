@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryPanel } from './components/MemoryPanel';
 import { ValueInspector } from './components/ValueInspector';
 import type { MemoryWindow } from './engine';
+
+afterEach(cleanup);
 
 describe('contextual value inspector', () => {
   it('shows signed and unsigned interpretations and closes with Escape', () => {

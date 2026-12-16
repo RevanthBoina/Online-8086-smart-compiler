@@ -124,8 +124,7 @@ export default function App() {
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     const startWidth = inspectorWidth
-      ?? inspectorRef.current?.getBoundingClientRect().width
-      ?? 420;
+      ?? (inspectorRef.current?.getBoundingClientRect().width || 420);
     dragState.current = { startX: event.clientX, startWidth };
     event.currentTarget.setPointerCapture?.(event.pointerId);
     setResizing(true);
@@ -134,8 +133,7 @@ export default function App() {
     const step = event.shiftKey ? KEYBOARD_RESIZE_STEP * 2 : KEYBOARD_RESIZE_STEP;
     const containerWidth = layoutRef.current?.getBoundingClientRect().width ?? 0;
     const current = inspectorWidth
-      ?? inspectorRef.current?.getBoundingClientRect().width
-      ?? 420;
+      ?? (inspectorRef.current?.getBoundingClientRect().width || 420);
     if (event.key === 'ArrowLeft') {
       event.preventDefault();
       setInspectorWidth(clampInspectorWidth(current + step, containerWidth));
