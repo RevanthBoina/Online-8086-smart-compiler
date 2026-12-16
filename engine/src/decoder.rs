@@ -159,6 +159,13 @@ pub fn decode(bytes: &[u8], address: u16) -> Result<DecodedInstruction, DecodeEr
     let (mnemonic, operands) = match op {
         0x90 => (M::Nop, vec![]),
         0xf4 => (M::Hlt, vec![]),
+        0xcf => (M::Iret, vec![]),
+        0x9c => (M::Pushf, vec![]),
+        0x9d => (M::Popf, vec![]),
+        0xfa => (M::Cli, vec![]),
+        0xfb => (M::Sti, vec![]),
+        0xfc => (M::Cld, vec![]),
+        0xfd => (M::Std, vec![]),
         0xc3 => (M::Ret, vec![]),
         0xc2 => (M::Ret, vec![r.immediate(Size::Word)?]),
         0xcd => (M::Int, vec![r.immediate(Size::Byte)?]),

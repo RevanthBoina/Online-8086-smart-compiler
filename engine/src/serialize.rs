@@ -119,14 +119,17 @@ pub fn register_snapshot(registers: &Registers) -> String {
 
 /// `{"carry":false,...}` with the 8086 flag names as keys.
 pub fn flag_snapshot(flags: &Flags) -> String {
-    let mut json = JsonWriter::with_capacity(160);
+    let mut json = JsonWriter::with_capacity(192);
     json.raw("{");
     json.key("cf").boolean(flags.carry).raw(",");
     json.key("pf").boolean(flags.parity).raw(",");
     json.key("af").boolean(flags.auxiliary).raw(",");
     json.key("zf").boolean(flags.zero).raw(",");
     json.key("sf").boolean(flags.sign).raw(",");
-    json.key("of").boolean(flags.overflow);
+    json.key("of").boolean(flags.overflow).raw(",");
+    json.key("if").boolean(flags.interrupt).raw(",");
+    json.key("df").boolean(flags.direction).raw(",");
+    json.key("tf").boolean(flags.trap);
     json.raw("}");
     json.finish()
 }
@@ -703,6 +706,13 @@ pub fn supported_mnemonics() -> Vec<&'static str> {
         Mnemonic::Pop,
         Mnemonic::Call,
         Mnemonic::Ret,
+        Mnemonic::Iret,
+        Mnemonic::Pushf,
+        Mnemonic::Popf,
+        Mnemonic::Cli,
+        Mnemonic::Sti,
+        Mnemonic::Cld,
+        Mnemonic::Std,
         Mnemonic::Int,
         Mnemonic::Jns,
         Mnemonic::Jcxz,

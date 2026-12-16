@@ -937,3 +937,167 @@ fn consolidated_8086_instruction_families_execute_from_encoded_memory() {
     assert_eq!(control.cpu().output, "K");
     assert_eq!(control.memory().read_byte(0, 0), 0xB9);
 }
+
+#[test]
+fn software_interrupt_ivt_dispatch_iret_and_step_back() {
+    let source = concat!(
+        "JMP start\n",
+        "pad: DB 0\n",
+        "vector1: DW handler, 0\n",
+        "start:\n",
+        "STI\n",
+        "STD\n",
+        "MOV BX, 0\n",
+        "INT 1\n",
+        "HLT\n",
+        "handler:\n",
+        "CLI\n",
+        "CLD\n",
+        "IRET",
+    );
+    let mut session = start(source);
+    assert_eq!(session.memory().read_word(0, 4), 16);
+    assert_eq!(session.memory().read_word(0, 6), 0);
+
+    // Execute JMP start, STI, STD, MOV BX, 0.
+    session.step().unwrap();
+    assert_eq!(session.ip(), 8);
+    session.step().unwrap();
+    assert!(session.flags().interrupt);
+    session.step().unwrap();
+    assert!(session.flags().direction);
+    session.step().unwrap();
+    assert_eq!(session.registers().bx, 0);
+
+    let sp_before = session.registers().sp;
+    let cs_before = session.registers().cs;
+    let ip_before = session.ip();
+    let flags_before = *session.flags();
+    let pipeline_before = session.cpu().pipeline.clone();
+    let stack_before = [
+        session.memory().read_word(0, sp_before.wrapping_sub(6)),
+        session.memory().read_word(0, sp_before.wrapping_sub(4)),
+        session.memory().read_word(0, sp_before.wrapping_sub(2)),
+    ];
+
+    // INT 1 dispatches through IVT[1] at 00004h and clears IF/TF.
+    session.step().unwrap();
+    assert_eq!(session.ip(), 16);
+    assert_eq!(session.registers().cs, 0);
+    assert_eq!(session.registers().sp, sp_before.wrapping_sub(6));
+    assert!(!session.flags().interrupt);
+    assert!(!session.flags().trap);
+    assert!(session.flags().direction);
+    assert_eq!(
+        session.memory().read_word(0, session.registers().sp),
+        ip_before.wrapping_add(2)
+    );
+    assert_eq!(
+        session
+            .memory()
+            .read_word(0, session.registers().sp.wrapping_add(2)),
+        cs_before
+    );
+    assert_eq!(
+        session
+            .memory()
+            .read_word(0, session.registers().sp.wrapping_add(4)),
+        flags_before.to_word()
+    );
+    assert_eq!(session.cpu().pipeline.queue.flush_count, 2);
+
+    // Step Back restores registers, flags, stack memory, and pipeline state.
+    assert!(session.step_back());
+    assert_eq!(session.ip(), ip_before);
+    assert_eq!(session.registers().cs, cs_before);
+    assert_eq!(session.registers().sp, sp_before);
+    assert_eq!(*session.flags(), flags_before);
+    assert_eq!(session.cpu().pipeline, pipeline_before);
+    assert_eq!(
+        [
+            session.memory().read_word(0, sp_before.wrapping_sub(6)),
+            session.memory().read_word(0, sp_before.wrapping_sub(4)),
+            session.memory().read_word(0, sp_before.wrapping_sub(2)),
+        ],
+        stack_before
+    );
+
+    // Re-run INT 1, CLI, CLD, and IRET; confirm full flag and SP restoration.
+    session.step().unwrap();
+    session.step().unwrap();
+    assert!(!session.flags().interrupt);
+    session.step().unwrap();
+    assert!(!session.flags().direction);
+    session.step().unwrap();
+    assert_eq!(session.ip(), ip_before.wrapping_add(2));
+    assert_eq!(session.registers().cs, cs_before);
+    assert_eq!(session.registers().sp, sp_before);
+    assert_eq!(*session.flags(), flags_before);
+    assert_eq!(session.step().unwrap().instruction.mnemonic, Mnemonic::Hlt);
+    assert_eq!(session.status(), ExecutionStatus::Halted);
+
+    // Also verify TF and all status flags are cleared/restored across INT/IRET.
+    let tf_source = concat!(
+        "JMP start\n",
+        "pad: DB 0\n",
+        "vector1: DW handler, 0\n",
+        "start:\n",
+        "MOV AX, 0FD7h\n",
+        "PUSH AX\n",
+        "POPF\n",
+        "INT 1\n",
+        "HLT\n",
+        "handler:\n",
+        "CLI\n",
+        "CLD\n",
+        "IRET",
+    );
+    let mut tf_session = start(tf_source);
+    tf_session.step().unwrap(); // JMP start
+    tf_session.step().unwrap(); // MOV AX, 0FD7h
+    tf_session.step().unwrap(); // PUSH AX
+    tf_session.step().unwrap(); // POPF
+    let saved_flags = *tf_session.flags();
+    assert_eq!(saved_flags.to_word(), 0x0FD7);
+    assert!(saved_flags.trap);
+    assert!(saved_flags.interrupt);
+    assert!(saved_flags.direction);
+    let tf_sp = tf_session.registers().sp;
+    tf_session.step().unwrap(); // INT 1
+    assert!(!tf_session.flags().interrupt);
+    assert!(!tf_session.flags().trap);
+    assert!(tf_session.flags().direction);
+    tf_session.step().unwrap(); // CLI
+    tf_session.step().unwrap(); // CLD
+    tf_session.step().unwrap(); // IRET
+    assert_eq!(*tf_session.flags(), saved_flags);
+    assert_eq!(tf_session.registers().sp, tf_sp);
+    assert_eq!(tf_session.status(), ExecutionStatus::Running);
+
+    // Uninstalled vector faults without corrupting SP, IP, CS, flags, or stack.
+    let mut uninstalled = start("STI\nINT 2\nHLT");
+    uninstalled.step().unwrap();
+    let fault_sp = uninstalled.registers().sp;
+    let fault_cs = uninstalled.registers().cs;
+    let fault_ip = uninstalled.ip();
+    let fault_flags = *uninstalled.flags();
+    let fault_stack = [
+        uninstalled.memory().read_word(0, fault_sp.wrapping_sub(6)),
+        uninstalled.memory().read_word(0, fault_sp.wrapping_sub(4)),
+        uninstalled.memory().read_word(0, fault_sp.wrapping_sub(2)),
+    ];
+    let err = uninstalled.step().unwrap_err();
+    assert!(err.message().contains("unsupported interrupt 02h"));
+    assert_eq!(uninstalled.registers().sp, fault_sp);
+    assert_eq!(uninstalled.registers().cs, fault_cs);
+    assert_eq!(uninstalled.ip(), fault_ip);
+    assert_eq!(*uninstalled.flags(), fault_flags);
+    assert_eq!(
+        [
+            uninstalled.memory().read_word(0, fault_sp.wrapping_sub(6)),
+            uninstalled.memory().read_word(0, fault_sp.wrapping_sub(4)),
+            uninstalled.memory().read_word(0, fault_sp.wrapping_sub(2)),
+        ],
+        fault_stack
+    );
+}

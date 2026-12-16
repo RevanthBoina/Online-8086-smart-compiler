@@ -89,6 +89,7 @@ export type Registers = {
 
 export type Flags = {
   cf: boolean; pf: boolean; af: boolean; zf: boolean; sf: boolean; of: boolean;
+  if: boolean; df: boolean; tf: boolean;
 };
 
 export type Diagnostic = {

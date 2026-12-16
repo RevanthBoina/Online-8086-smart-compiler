@@ -168,7 +168,7 @@ fn flags_match_the_rust_engine() {
     let state = read_result(engine_run(100));
     assert!(
         state.contains(
-            "\"flags\":{\"cf\":true,\"pf\":true,\"af\":true,\"zf\":true,\"sf\":false,\"of\":false}"
+            "\"flags\":{\"cf\":true,\"pf\":true,\"af\":true,\"zf\":true,\"sf\":false,\"of\":false,\"if\":false,\"df\":false,\"tf\":false}"
         ),
         "{state}"
     );

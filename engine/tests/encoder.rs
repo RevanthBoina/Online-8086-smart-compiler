@@ -140,3 +140,14 @@ fn rejects_size_mismatch_and_cs_write_with_source_location() {
     assert_eq!(err.address, 0);
     assert_eq!(err.span.line, 1);
 }
+
+#[test]
+fn encodes_interrupt_and_flag_control_opcodes() {
+    let assembled = assemble("IRET\nPUSHF\nPOPF\nCLI\nSTI\nCLD\nSTD");
+    assert!(assembled.succeeded(), "{:?}", assembled.diagnostics);
+    let image = encode(&assembled.program.unwrap()).unwrap();
+    assert_eq!(image.bytes, vec![0xcf, 0x9c, 0x9d, 0xfa, 0xfb, 0xfc, 0xfd]);
+    for instruction in &image.instructions {
+        assert_eq!(instruction.bytes.len(), 1);
+    }
+}

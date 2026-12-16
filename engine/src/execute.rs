@@ -45,6 +45,47 @@ impl Cpu {
             Mnemonic::Push | Mnemonic::Pop | Mnemonic::Call | Mnemonic::Ret => {
                 self.execute_stack(instruction)
             }
+            Mnemonic::Pushf => {
+                self.push_word(self.flags.to_word());
+                self.advance(instruction.size);
+                Ok(())
+            }
+            Mnemonic::Popf => {
+                let value = self.pop_word();
+                self.flags = Flags::from_word(value);
+                self.advance(instruction.size);
+                Ok(())
+            }
+            Mnemonic::Iret => {
+                let ip = self.pop_word();
+                let cs = self.pop_word();
+                let flags = self.pop_word();
+                self.ip = ip;
+                self.registers.cs = cs;
+                self.flags = Flags::from_word(flags);
+                self.control_transfer = true;
+                Ok(())
+            }
+            Mnemonic::Cli => {
+                self.flags.interrupt = false;
+                self.advance(instruction.size);
+                Ok(())
+            }
+            Mnemonic::Sti => {
+                self.flags.interrupt = true;
+                self.advance(instruction.size);
+                Ok(())
+            }
+            Mnemonic::Cld => {
+                self.flags.direction = false;
+                self.advance(instruction.size);
+                Ok(())
+            }
+            Mnemonic::Std => {
+                self.flags.direction = true;
+                self.advance(instruction.size);
+                Ok(())
+            }
             Mnemonic::Int => self.execute_interrupt(instruction),
             Mnemonic::Add
             | Mnemonic::Adc
@@ -304,14 +345,43 @@ impl Cpu {
             .write_word(self.registers.ss, self.registers.sp, value);
     }
 
+    fn pop_word(&mut self) -> u16 {
+        let value = self.memory.read_word(self.registers.ss, self.registers.sp);
+        self.registers.sp = self.registers.sp.wrapping_add(2);
+        value
+    }
+
     fn execute_interrupt(&mut self, ins: &AssembledInstruction) -> Result<(), RuntimeFault> {
         let vector = self.read_operand(&ins.operands[0], ins.address)?;
         if vector != 0x21 {
-            return Err(RuntimeFault::execution_error(
-                ins.address,
-                "unsupported-interrupt",
-                format!("unsupported interrupt {vector:02X}h"),
-            ));
+            let ivt_address = u32::from(vector as u8) * 4;
+            let handler_ip = u16::from_le_bytes([
+                self.memory.read_physical_byte(ivt_address),
+                self.memory.read_physical_byte(ivt_address + 1),
+            ]);
+            let handler_cs = u16::from_le_bytes([
+                self.memory.read_physical_byte(ivt_address + 2),
+                self.memory.read_physical_byte(ivt_address + 3),
+            ]);
+            if handler_ip == 0 && handler_cs == 0 {
+                return Err(RuntimeFault::execution_error(
+                    ins.address,
+                    "unsupported-interrupt",
+                    format!("unsupported interrupt {vector:02X}h"),
+                ));
+            }
+            let flags = self.flags.to_word();
+            self.push_word(flags);
+            self.flags.interrupt = false;
+            self.flags.trap = false;
+            let return_cs = self.registers.cs;
+            let return_ip = self.ip.wrapping_add(ins.size as u16);
+            self.push_word(return_cs);
+            self.push_word(return_ip);
+            self.registers.cs = handler_cs;
+            self.ip = handler_ip;
+            self.control_transfer = true;
+            return Ok(());
         }
         let function = self.registers.read(Register::Ah);
         match function {

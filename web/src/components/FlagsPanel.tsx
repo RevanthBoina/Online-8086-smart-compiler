@@ -12,9 +12,12 @@ const FLAG_ROWS: Array<{ id: keyof Flags; label: string; name: string; hint: str
   { id: 'zf', label: 'ZF', name: 'Zero', hint: 'result is zero' },
   { id: 'sf', label: 'SF', name: 'Sign', hint: 'top bit of the result' },
   { id: 'of', label: 'OF', name: 'Overflow', hint: 'signed overflow' },
+  { id: 'if', label: 'IF', name: 'Interrupt', hint: 'maskable interrupts enabled' },
+  { id: 'df', label: 'DF', name: 'Direction', hint: 'string operation direction' },
+  { id: 'tf', label: 'TF', name: 'Trap', hint: 'single-step trap mode' },
 ];
 
-/** The six status flags, exactly as the Rust engine reports them. */
+/** The status and control flags, exactly as the Rust engine reports them. */
 export function FlagsPanel({ flags, changed }: Props) {
   const active = flags ? FLAG_ROWS.filter(row => flags[row.id]).length : 0;
   return (
@@ -24,7 +27,7 @@ export function FlagsPanel({ flags, changed }: Props) {
           <strong>Flags</strong>
           <span className="tag">status</span>
         </div>
-        <span className="panel-meta">{flags ? `${active} of 6 set` : '—'}</span>
+        <span className="panel-meta">{flags ? `${active} of ${FLAG_ROWS.length} set` : '—'}</span>
       </div>
       <div className="panel-body">
         <div className="flag-grid">
