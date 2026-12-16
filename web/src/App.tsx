@@ -104,7 +104,7 @@ export default function App() {
     if (!resizing) return;
     const onMove = (event: PointerEvent) => {
       const drag = dragState.current;
-      if (!drag) return;
+      if (!drag || !Number.isFinite(event.clientX)) return;
       const containerWidth = layoutRef.current?.getBoundingClientRect().width ?? 0;
       setInspectorWidth(clampInspectorWidth(drag.startWidth + (drag.startX - event.clientX), containerWidth));
     };

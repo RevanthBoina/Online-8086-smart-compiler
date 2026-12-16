@@ -67,14 +67,15 @@ describe('focused workspace', () => {
     expect(layout.style.getPropertyValue('--inspector-width')).toBe('396px');
 
     // Pointer drag updates width and clamps to minimum/maximum bounds.
-    fireEvent.pointerDown(divider, { clientX: 500, pointerId: 1 });
-    fireEvent.pointerMove(window, { clientX: 400 });
+    // Use MouseEvent for jsdom compatibility because jsdom lacks PointerEvent.clientX.
+    fireEvent(divider, new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 500 }));
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 400 }));
     expect(layout.style.getPropertyValue('--inspector-width')).toBe('496px');
-    fireEvent.pointerMove(window, { clientX: -500 });
+    fireEvent(window, new MouseEvent('pointermove', { clientX: -500 }));
     expect(layout.style.getPropertyValue('--inspector-width')).toBe('760px');
-    fireEvent.pointerMove(window, { clientX: 1500 });
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 1500 }));
     expect(layout.style.getPropertyValue('--inspector-width')).toBe('280px');
-    fireEvent.pointerUp(window);
+    fireEvent(window, new MouseEvent('pointerup'));
 
     // Persisted width is restored after remount.
     view.unmount();
